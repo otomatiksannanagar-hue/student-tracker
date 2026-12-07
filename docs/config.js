@@ -6,6 +6,6 @@
  *                This key is safe to be public — it cannot read your data.
  * ===================================================================== */
 window.APP_CONFIG = {
-  FUNCTION_URL: 'https://YOUR-PROJECT-REF.supabase.co/functions/v1/app',
-  ANON_KEY: 'PASTE-YOUR-PUBLISHABLE-KEY-HERE',
+  FUNCTION_URL: 'https://rpgbrlclgeqtsbuzboml.supabase.co/functions/v1/app',
+  ANON_KEY: 'sb_publishable_wx0a8gBlcH3leyRr67NNzg_BBuv7KYC',
 };
