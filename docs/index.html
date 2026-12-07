@@ -1180,7 +1180,8 @@ function enrollForm(s) {
    <div id="kitrow" class="hidden"><div class="row">${'<label>Kit name<input id="k_Item" value="Level kit"></label>'}<label>Kit amount ₹<input id="k_Amount" inputmode="numeric"></label>
     <label>Kit provided?<select id="k_Provided">${opts([['Yes', 'Yes, given'], ['No', 'Not given yet']], 'Yes')}</select></label><label>Amount collected now ₹<input id="k_Collected" inputmode="numeric" placeholder="0 if not collected"></label></div>
     <p class="small muted">Not collected or not given now? Leave it; you can update it from the student's fee page later.</p></div></fieldset>`}
-  <p><button class="btn" onclick="saveEnroll('${esc(s.StudentID || '')}')">${edit ? 'Save changes' : 'Save admission'}</button></p>`);
+  <p><button class="btn" onclick="saveEnroll('${esc(s.StudentID || '')}')">${edit ? 'Save changes' : 'Save admission'}</button>
+  ${edit && S.user.role === 'admin' ? `<button class="btn bad" style="float:right" onclick="deleteStudent('${esc(s.StudentID)}','${esc(s.Name)}')">🗑 Delete student</button>` : ''}</p>`);
   enrLevels(s.DurationMonths ? false : 'init'); if (!edit) feePrev();
   S.cache.enrOB = s.OnlineBatch || ''; enrMode();
 }
@@ -1237,6 +1238,15 @@ async function saveEnroll(id) {
     <p><button class="btn" onclick="feeModal('${esc(r.StudentID)}')">Open fee details</button> <button class="btn sec" onclick="closeModal()">Done</button></p>`);
   } else { toast(r.message || 'Saved'); if (S.cache.feeId === id) feeModal(id); else closeModal(); }
   if (['students', 'fees'].includes(S.view)) go(S.view);
+}
+
+async function deleteStudent(id, name) {
+  const typed = await ask(`Delete ${name} (${id}) permanently?\n\nThis deletes EVERYTHING about this student: admission details, attendance, progress and class photos, projects and PPTs, fees, payments, bills, kits and products, marks, tests, comments, reminders, and the student and parent logins. It cannot be undone.\n\nIf the student only left, use Status → Discontinued instead.\n\nTo confirm, type the roll number ${id}:`, { input: '', yes: 'Delete permanently' });
+  if (typed === null || typed === undefined || typed === false) return;
+  if (String(typed).trim().toUpperCase() !== String(id).toUpperCase()) { toast('Roll number did not match — nothing was deleted'); return; }
+  const r = await call('deleteStudent', { StudentID: id, confirm: typed });
+  closeModal(); await reboot(); toast(r.message || 'Deleted');
+  if (['students', 'fees', 'dash'].includes(S.view)) go(S.view);
 }
 
 /* ============ FEES (admin, manager, front desk) ============ */
