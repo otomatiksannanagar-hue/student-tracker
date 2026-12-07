@@ -240,7 +240,24 @@ function createDispatcher({ db, storage, env, makeApp }) {
     const fn = body && body.fn, args = (body && body.args) || [];
     await ensureSetup();
     if (fn === 'publicInfo') return run('publicInfo', (app) => app.publicInfo());
-    if (fn === 'login') return run('login', (app) => app.login(args[0], args[1]), { write: true });
+    if (fn === 'login') {
+      // Lock a login for 15 minutes after 5 wrong PINs in a row (stops PIN guessing).
+      const key = 'login-fail:' + String(args[0] || '').trim().toLowerCase();
+      const fails = Number(await db.transaction((tx) => db.getSession(tx, key), false)) || 0;
+      if (fails >= 5) throw new Error('Too many wrong PINs. This login is locked for 15 minutes — or ask the admin to reset the PIN.');
+      try {
+        const res = await run('login', (app) => app.login(args[0], args[1]), { write: true });
+        if (fails) await db.transaction((tx) => db.delSession(tx, key), false);
+        return res;
+      } catch (e) {
+        if (/Wrong username or PIN/.test(e.message)) {
+          await db.transaction((tx) => db.putSession(tx, key, String(fails + 1), 900), false);
+          if (fails + 1 >= 5) throw new Error('Too many wrong PINs. This login is locked for 15 minutes — or ask the admin to reset the PIN.');
+          throw new Error('Wrong username or PIN (' + (5 - fails - 1) + ' tries left)');
+        }
+        throw e;
+      }
+    }
     if (fn === 'cron' || fn === 'task') {
       if (!env.CRON_SECRET || args[0] !== env.CRON_SECRET) throw new Error('Not allowed');
       if (fn === 'cron') return nightly();
@@ -250,6 +267,7 @@ function createDispatcher({ db, storage, env, makeApp }) {
     }
     if (fn !== 'api') throw new Error('Unknown request');
     const token = args[0], action = args[1], a = args[2] || {};
+    if (!/^[0-9a-f-]{36}$/i.test(String(token || ''))) throw new Error('Please log in again');
     // --- extra actions that only exist on this platform ---
     if (action === 'fileLink') {
       const u = await roleOf(token);
@@ -3020,9 +3038,16 @@ const storage = {
   },
 };
 const dispatcher = createDispatcher({ db: createPgDb(sql), storage, env, makeApp: makeAppFromServices });
-const CORS = { 'Access-Control-Allow-Origin': Deno.env.get('ALLOWED_ORIGIN') || '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
+// ALLOWED_ORIGIN: one address or several separated by commas (e.g. your pages.dev link and your own domain). Empty = any site.
+const ORIGINS = String(Deno.env.get('ALLOWED_ORIGIN') || '').split(',').map((x) => x.trim().replace(/[/]+$/, '').toLowerCase()).filter(Boolean);
+const corsFor = (req) => {
+  const o = String(req.headers.get('origin') || '').toLowerCase();
+  return { 'Access-Control-Allow-Origin': !ORIGINS.length ? '*' : (ORIGINS.includes(o) ? o : ORIGINS[0]), 'Vary': 'Origin',
+    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
+};
 
 Deno.serve(async (req) => {
+  const CORS = corsFor(req);
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   if (req.method !== 'POST') return new Response('Student Progress Tracker is running ✔', { headers: CORS });
   let out;
