@@ -507,6 +507,7 @@ const ACTIONS = {
   studentList:      { roles: VIEWSTAFF.concat(['onlinetrainer']), fn: studentList_ },
   studentReport:    { roles: ['admin', 'manager', 'teacher', 'onlinetrainer', 'parent', 'student'], fn: studentReport_ },
   saveStudent:      { roles: SALES, write: true, fn: saveStudent_ },
+  deleteStudent:    { roles: ['admin'], write: true, fn: deleteStudent_ },
   importStudents:   { roles: MGMT,  write: true, fn: importStudents_ },
   setStudentStatus: { roles: MGMT,  write: true, fn: setStudentStatus_ },
   listUsers:        { roles: MGMT,  fn: listUsers_ },
@@ -1276,6 +1277,36 @@ function fixHistoryStart_(s) {
 }
 
 /** Enrol a new student (with fee plan, admission fee and kit) or edit an existing one. */
+// Permanently delete a student and everything linked to them (admin only).
+// Use for mistakes and test entries; for real students who left, mark them Discontinued instead.
+function deleteStudent_(a) {
+  const id = String(a.StudentID || '').trim();
+  const s = readTable_('Students').find(function (x) { return x.StudentID === id; });
+  if (!s) throw new Error('Student not found');
+  if (String(a.confirm || '').trim().toUpperCase() !== id.toUpperCase()) throw new Error('Type the roll number ' + id + ' exactly to confirm');
+  const removed = {};
+  // 1. Delete the student's photos (class progress and project/PPT photos) from storage.
+  let me = ''; try { me = Session.getEffectiveUser().getEmail(); } catch (e) { /* ignore */ }
+  let photos = 0;
+  ['Progress', 'Tasks'].forEach(function (t) {
+    readTable_(t).filter(function (x) { return x.StudentID === id && x.PhotoURL; }).forEach(function (x) {
+      const fid = fileId_(x.PhotoURL); if (!fid) return;
+      try { const f = DriveApp.getFileById(fid); const o = f.getOwner && f.getOwner(); if (!o || !me || o.getEmail() === me) { f.setTrashed(true); photos++; } } catch (e) { /* already gone */ }
+    });
+  });
+  if (photos) removed.Photos = photos;
+  // 2. Remove this student as "referred by" on other students.
+  readTable_('Students').filter(function (x) { return x.ReferredBy === id; }).forEach(function (x) { x.ReferredBy = ''; updateObj_('Students', x); });
+  // 3. Delete every record linked to the student, including the student and parent logins.
+  ['Students', 'LevelHistory', 'Attendance', 'Progress', 'Tasks', 'Comments', 'FeePlans', 'Payments', 'Purchases', 'Marks', 'Attempts',
+    'OnlineAttendance', 'Reminders', 'Users'].forEach(function (t) {
+    if (!SCHEMA[t] || SCHEMA[t].indexOf('StudentID') < 0) return;
+    const rows = readTable_(t).filter(function (x) { return x.StudentID === id; });
+    if (rows.length) { deleteRows_(t, rows); removed[t] = rows.length; }
+  });
+  return { ok: true, message: s.Name + ' (' + id + ') and all linked records were deleted', removed: removed };
+}
+
 function saveStudent_(a, u) {
   u = u || { username: 'admin', role: 'admin', name: 'Admin' };
   const name = String(a.Name || '').trim();
