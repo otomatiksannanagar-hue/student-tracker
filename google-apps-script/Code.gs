@@ -1,0 +1,2644 @@
+/**
+ * ==========================================================================
+ *  STUDENT PROGRESS TRACKER  v6  —  SERVER CODE  (Google Apps Script / Supabase)
+ * ==========================================================================
+ *  Copy this WHOLE file into "Code.gs" in your Apps Script project.
+ *  Your data is stored in the Google Sheet this script is attached to.
+ *
+ *  First time only:  choose the function "setup" at the top and press ▶ Run.
+ *  Updating from an older version? Paste the new code, then run "setup" again
+ *  (it is safe: it only adds the new columns and tabs, your data stays).
+ *  Optional demo:    run "loadDemoData" to see sample courses and students
+ *                    (remove them later with "clearDemoData").
+ *
+ *  Default admin login:  username  admin   PIN  1234   (change it in Users!)
+ * ==========================================================================
+ */
+
+const APP_NAME = 'Student Progress Tracker';
+const ALL = ['admin', 'manager', 'frontdesk', 'teacher', 'onlinetrainer', 'billing', 'parent', 'student'];
+const STAFF = ['admin', 'manager', 'frontdesk', 'teacher', 'onlinetrainer', 'billing'];  // people who work at the institute
+const TUTORS = ['admin', 'manager', 'teacher', 'onlinetrainer'];                      // can give module marks
+const ABSENT_VIEW = ['admin', 'manager', 'frontdesk', 'teacher', 'onlinetrainer'];     // "who did not come" list
+const BILLERS = ['admin', 'manager', 'frontdesk', 'teacher', 'billing'];  // can make bills (billing = shared counter login)
+const ADMIN = ['admin'];
+const MGMT = ['admin', 'manager'];                            // management
+const SALES = ['admin', 'manager', 'frontdesk'];              // admissions & fees
+const CLASS = ['admin', 'teacher'];                           // run classes
+const VIEWSTAFF = ['admin', 'manager', 'teacher'];            // see student progress
+const ROLE_NAMES = { admin: 'Admin', manager: 'Manager', frontdesk: 'Front desk', teacher: 'Trainer', onlinetrainer: 'Online tutor', billing: 'Billing counter', parent: 'Parent', student: 'Student' };
+const RATINGS = ['Excellent', 'Good', 'Average', 'Needs improvement'];
+const STATUSES = ['Active', 'On hold', 'Completed', 'Discontinued'];
+
+/* Every sheet (tab) and its columns. Do not re-order columns in the Sheet. */
+const SCHEMA = {
+  Settings:     ['Key', 'Value'],
+  Users:        ['Username', 'PIN', 'Role', 'Name', 'StudentID', 'Phone', 'Active', 'Courses'],
+  Courses:      ['CourseID', 'Name', 'Description', 'Active'],
+  Levels:       ['LevelID', 'CourseID', 'LevelNo', 'Name', 'Months', 'Projects', 'PPTs'],
+  Curriculum:   ['LevelID', 'Day', 'Topic', 'Details', 'MaterialName', 'MaterialURL', 'Outcome'],
+  Students:     ['StudentID', 'Name', 'Grade', 'Age', 'School', 'ParentName', 'ParentPhone1', 'ParentPhone2',
+                 'CourseID', 'FromLevel', 'ToLevel', 'CurrentLevel', 'LevelStartDate', 'Status', 'StatusDate', 'JoinDate', 'Notes',
+                 'DOB', 'Email', 'FatherName', 'MotherName', 'FatherOccupation', 'MotherOccupation', 'Address', 'DurationMonths',
+                 'ClosedBy', 'AdmissionDate', 'Source', 'ReferredBy', 'SourceNote', 'Mode', 'OnlineBatch'],
+  LevelHistory: ['RecordID', 'StudentID', 'CourseID', 'LevelNo', 'StartDate', 'DueDate', 'TestDate', 'TestScore', 'Result',
+                 'CompletedDate', 'Remarks'],
+  Sessions:     ['SessionID', 'Date', 'Batch', 'Teacher', 'Status', 'CreatedAt', 'CompletedAt'],
+  Attendance:   ['SessionID', 'Date', 'Batch', 'StudentID', 'Teacher', 'Timestamp'],
+  Progress:     ['EntryID', 'SessionID', 'Date', 'Batch', 'StudentID', 'Teacher', 'CourseID', 'LevelNo', 'Day', 'Topic',
+                 'Rating', 'Notes', 'PhotoURL', 'Timestamp'],
+  Tasks:        ['TaskID', 'StudentID', 'CourseID', 'LevelNo', 'Type', 'Topic', 'AssignedDate', 'DueDate', 'Status', 'Reassigned',
+                 'CompletedDate', 'Remarks', 'Teacher', 'SessionID', 'FromTaskID', 'PhotoURL'],
+  Comments:     ['CommentID', 'EntryID', 'StudentID', 'ByUser', 'ByRole', 'ByName', 'Text', 'Timestamp'],
+  FeePlans:     ['StudentID', 'PlanType', 'Total', 'AdmissionFee', 'Installments', 'Notes', 'UpdatedBy', 'UpdatedAt'],
+  Payments:     ['PayID', 'ReceiptNo', 'StudentID', 'Date', 'Amount', 'Mode', 'Towards', 'PurchaseID', 'Reference', 'ReceivedBy', 'Note', 'Timestamp', 'BillNo', 'EnteredBy'],
+  Purchases:    ['PurchaseID', 'StudentID', 'Type', 'Item', 'Amount', 'Provided', 'ProvidedDate', 'Date', 'AddedBy', 'Note', 'ProductID', 'Qty', 'DueDate', 'BillNo', 'EnteredBy'],
+  Products:     ['ProductID', 'Name', 'Type', 'Price', 'CourseID', 'Active', 'Notes'],
+  Modules:      ['ModuleID', 'LevelID', 'ModuleNo', 'Name', 'Days'],
+  Marks:        ['MarkID', 'StudentID', 'ModuleID', 'Marks', 'Remarks', 'By', 'Date'],
+  Questions:    ['QID', 'LevelID', 'Day', 'No', 'Question', 'A', 'B', 'C', 'D', 'Answer'],
+  Attempts:     ['AttemptID', 'StudentID', 'LevelID', 'Day', 'Score', 'Total', 'Passed', 'Timestamp'],
+  OnlineBatches:['BatchID', 'Name', 'CourseID', 'LevelNo', 'Trainer', 'Schedule', 'MeetLink', 'Capacity', 'Active'],
+  OnlineClasses:['ClassID', 'BatchID', 'Date', 'Day', 'Topic', 'Trainer', 'Status', 'RecordingURL', 'RecordingFileId', 'ExpiresOn', 'CreatedAt'],
+  OnlineAttendance: ['ClassID', 'StudentID', 'Date', 'Joined', 'Timestamp'],
+  Announcements:['AnnID', 'Title', 'Body', 'ImageURL', 'Audience', 'Mode', 'CourseID', 'LevelNo', 'BatchID', 'StartDate', 'EndDate', 'CreatedBy', 'CreatedAt'],
+  Reminders:    ['ReminderID', 'StudentID', 'Type', 'Channel', 'Phone', 'Message', 'SentBy', 'Timestamp'],
+};
+
+/* Default rules. Change them later from the Settings page of the admin portal. */
+const DEFAULT_SETTINGS = {
+  InstituteName: 'My Academy',
+  Batches: 'Saturday Morning,Saturday Evening,Sunday Morning,Sunday Evening',
+  DefaultMonths: '4',       // new levels: duration in months
+  DefaultProjects: '8',     // new levels: projects per level
+  DefaultPPTs: '8',         // new levels: PPTs per level
+  MonthlyTarget: '2',       // projects and PPTs expected each month
+  AbsentIrregular: '1',     // weekends missed in a row -> "Not regular"
+  AbsentAction: '2',        // -> "Take action"
+  AbsentInactive: '3',      // -> "Inactive"   (then admin marks Discontinued)
+  RequirePhoto: 'Yes',      // every student update / submission needs a photo
+  Sources: 'Board,Walk-in,Google Ads,Meta Ads,Referral,Call,DM,Other branch',
+  PaymentModes: 'Cash,UPI,Card,Bank transfer,Cheque',
+  CountryCode: '91',
+  MsgFeeReminder: 'Dear {parent}, greetings from {institute}. This is a gentle reminder that {student}\'s fee of Rs. {amount} ({label}) is due on {due}. Total pending: Rs. {pending}. Thank you!',
+  MsgReceipt: 'Dear {parent}, we have received Rs. {amount} for {student} on {date}. Receipt no: {receipt}. Pending balance: Rs. {pending}. Thank you - {institute}',
+  MsgAbsent: 'Dear {parent}, {student} has not attended class for the last {weeks} weekend(s). Please let us know if everything is fine. - {institute}',
+  MsgPurchase: 'Dear {parent}, {student}\'s {item} costs Rs. {amount}. Pending payment: Rs. {pending}. Kindly pay at the next class. - {institute}',
+  PhotoTemplateId: '',
+  TestQuestions: '5',       // online daily test: questions per test
+  TestPassMark: '4',        // ... correct answers needed to unlock the next day
+  RecordingDays: '30',      // online class recordings are deleted after this many days
+  BatchCapacity: '10',      // students per online batch
+  OnlineLockSlides: 'Yes',  // online students see a day's slides only after that day is unlocked
+  AppLogo: '',              // set from Settings (small image)
+  ReceiptLogo: '',
+  DriveFolderId: '',
+};
+
+/* ======================= WEB APP ENTRY ======================= */
+
+function doGet() {
+  return HtmlService.createHtmlOutputFromFile('Index')
+    .setTitle(settings_().InstituteName || APP_NAME)
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+}
+
+function publicInfo() {
+  const st = settings_();
+  return { name: st.InstituteName || APP_NAME, logo: st.AppLogo || '' };
+}
+
+/* ======================= ONE-TIME SETUP ======================= */
+
+function setup() {
+  const ss = ss_();
+  Object.keys(SCHEMA).forEach(function (name) {
+    let s = ss.getSheetByName(name);
+    if (!s) s = ss.insertSheet(name);
+    const n = SCHEMA[name].length;
+    s.getRange(1, 1, 1, n).setValues([SCHEMA[name]]).setFontWeight('bold');
+    s.getRange(1, 1, s.getMaxRows(), n).setNumberFormat('@');
+    s.setFrozenRows(1);
+  });
+  CACHE_ = {};
+  const have = {};
+  readTable_('Settings').forEach(function (r) { have[r.Key] = true; });
+  appendObjs_('Settings', Object.keys(DEFAULT_SETTINGS).filter(function (k) { return !have[k]; })
+    .map(function (k) { return { Key: k, Value: DEFAULT_SETTINGS[k] }; }));
+  if (!settings_().DriveFolderId) {
+    const f = DriveApp.createFolder(APP_NAME + ' Files');
+    setSetting_('DriveFolderId', f.getId());
+  }
+  if (!readTable_('Users').some(function (u) { return u.Role === 'admin'; })) {
+    appendObjs_('Users', [{ Username: 'admin', PIN: '1234', Role: 'admin', Name: 'Administrator', Active: 'Yes' }]);
+  }
+  lockMaterials_();
+  try {   // daily clean-up of old online class recordings
+    if (!ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'cleanupRecordings'; })) {
+      ScriptApp.newTrigger('cleanupRecordings').timeBased().everyDays(1).atHour(2).create();
+    }
+  } catch (e) { Logger.log('Could not create the daily trigger: ' + e); }
+  const s1 = ss.getSheetByName('Sheet1');
+  if (s1 && s1.getLastRow() === 0 && ss.getSheets().length > 1) ss.deleteSheet(s1);
+  Logger.log('Setup complete. Now Deploy > New deployment > Web app.');
+  return 'Setup complete';
+}
+
+/* ======================= LOGIN / API ======================= */
+
+function login(username, pin) {
+  const un = String(username || '').trim().toLowerCase();
+  const p = String(pin || '').trim();
+  const u = readTable_('Users').find(function (x) {
+    return x.Username.toLowerCase() === un && x.PIN === p && x.Active !== 'No';
+  });
+  if (!u) throw new Error('Wrong username or PIN');
+  const token = Utilities.getUuid();
+  const user = { username: u.Username, role: u.Role, name: u.Name || u.Username, studentId: u.StudentID };
+  if (ALL.indexOf(u.Role) < 0) throw new Error('This login has an unknown role');
+  CacheService.getScriptCache().put('t_' + token, JSON.stringify(user), 21600); // 6 hours
+  return { token: token, user: user };
+}
+
+const ACTIONS = {
+  bootstrap:        { roles: ALL,   fn: bootstrap_ },
+  logout:           { roles: ALL,   fn: function (a, u, tok) { CacheService.getScriptCache().remove('t_' + tok); return true; } },
+  dashboard:        { roles: MGMT,  fn: dashboard_ },
+  studentList:      { roles: VIEWSTAFF.concat(['onlinetrainer']), fn: studentList_ },
+  studentReport:    { roles: ['admin', 'manager', 'teacher', 'onlinetrainer', 'parent', 'student'], fn: studentReport_ },
+  saveStudent:      { roles: SALES, write: true, fn: saveStudent_ },
+  importStudents:   { roles: MGMT,  write: true, fn: importStudents_ },
+  setStudentStatus: { roles: MGMT,  write: true, fn: setStudentStatus_ },
+  listUsers:        { roles: MGMT,  fn: listUsers_ },
+  saveUser:         { roles: ADMIN, write: true, fn: saveUser_ },
+  createStaff:      { roles: ADMIN, write: true, fn: createStaff_ },
+  createTrainer:    { roles: ADMIN, write: true, fn: function (a, u) { return createStaff_(Object.assign({}, a, { Role: 'teacher' }), u); } },
+  setUserCourses:   { roles: ADMIN, write: true, fn: setUserCourses_ },
+  resetPin:         { roles: ADMIN, write: true, fn: resetPin_ },
+  deleteUser:       { roles: ADMIN, write: true, fn: deleteUser_ },
+  getSettings:      { roles: ADMIN, fn: function () { return settings_(); } },
+  saveSettings:     { roles: ADMIN, write: true, fn: saveSettings_ },
+  setPhotoTemplate: { roles: ADMIN, write: true, fn: setPhotoTemplate_ },
+  getPhotoTemplate: { roles: CLASS, fn: getPhotoTemplate_ },
+  saveCourse:       { roles: ADMIN, write: true, fn: saveCourse_ },
+  deleteCourse:     { roles: ADMIN, write: true, fn: deleteCourse_ },
+  saveLevel:        { roles: ADMIN, write: true, fn: saveLevel_ },
+  deleteLevel:      { roles: ADMIN, write: true, fn: deleteLevel_ },
+  saveCurriculum:   { roles: ADMIN, write: true, fn: saveCurriculum_ },
+  importCurriculum: { roles: ADMIN, write: true, fn: importCurriculum_ },
+  deleteCurriculum: { roles: ADMIN, write: true, fn: deleteCurriculum_ },
+  openSession:      { roles: CLASS, write: true, fn: openSession_ },
+  sessions:         { roles: VIEWSTAFF, fn: sessions_ },
+  sessionDetail:    { roles: VIEWSTAFF, fn: sessionDetail_ },
+  markPresent:      { roles: CLASS, write: true, fn: markPresent_ },
+  removePresent:    { roles: CLASS, write: true, fn: removePresent_ },
+  saveProgress:     { roles: CLASS, write: true, fn: saveProgress_ },
+  completeSession:  { roles: CLASS, write: true, fn: completeSession_ },
+  assignTask:       { roles: CLASS, write: true, fn: assignTask_ },
+  updateTask:       { roles: CLASS, write: true, fn: updateTask_ },
+  testDue:          { roles: VIEWSTAFF, fn: testDue_ },
+  recordTest:       { roles: VIEWSTAFF, write: true, fn: recordTest_ },
+  attendanceReport: { roles: MGMT,  fn: attendanceReport_ },
+  trainerReport:    { roles: MGMT,  fn: trainerReport_ },
+  addComment:       { roles: ['admin', 'manager', 'teacher', 'parent', 'student'], write: true, fn: addComment_ },
+  exportXlsx:       { roles: ['admin', 'manager', 'frontdesk', 'teacher', 'onlinetrainer'], write: true, fn: exportXlsx_ },
+  feeOverview:      { roles: SALES, fn: feeOverview_ },
+  feeDetail:        { roles: SALES.concat(['parent']), fn: feeDetail_ },
+  saveFeePlan:      { roles: SALES, write: true, fn: saveFeePlan_ },
+  addPayment:       { roles: SALES, write: true, fn: addPayment_ },
+  deletePayment:    { roles: ADMIN, write: true, fn: deletePayment_ },
+  savePurchase:     { roles: SALES, write: true, fn: savePurchase_ },
+  setJoinDate:      { roles: SALES, write: true, fn: setJoinDate_ },
+  collectionReport: { roles: SALES, fn: collectionReport_ },
+  marketingReport:  { roles: SALES, fn: marketingReport_ },
+  logReminder:      { roles: BILLERS, write: true, fn: logReminder_ },
+  getMaterial:      { roles: ['admin', 'manager', 'teacher', 'onlinetrainer', 'parent', 'student'], fn: getMaterial_ },
+  saveModules:      { roles: ADMIN, write: true, fn: saveModules_ },
+  marksSheet:       { roles: TUTORS, fn: marksSheet_ },
+  saveMarks:        { roles: TUTORS, write: true, fn: saveMarks_ },
+  questions:        { roles: ADMIN, fn: questions_ },
+  saveQuestions:    { roles: ADMIN, write: true, fn: saveQuestions_ },
+  importQuestions:  { roles: ADMIN, write: true, fn: importQuestions_ },
+  onlineBatches:    { roles: ['admin', 'manager', 'onlinetrainer'], fn: onlineBatches_ },
+  saveOnlineBatch:  { roles: MGMT, write: true, fn: saveOnlineBatch_ },
+  assignOnline:     { roles: MGMT, write: true, fn: assignOnline_ },
+  startOnlineClass: { roles: ['admin', 'onlinetrainer'], write: true, fn: startOnlineClass_ },
+  saveOnlineClass:  { roles: ['admin', 'onlinetrainer'], write: true, fn: saveOnlineClass_ },
+  onlineClasses:    { roles: ['admin', 'manager', 'onlinetrainer'], fn: onlineClasses_ },
+  onlineHome:       { roles: ['student', 'parent'], fn: onlineHome_ },
+  getTest:          { roles: ['student'], fn: getTest_ },
+  submitTest:       { roles: ['student'], write: true, fn: submitTest_ },
+  announcements:    { roles: ALL, fn: announcements_ },
+  saveAnnouncement: { roles: MGMT, write: true, fn: saveAnnouncement_ },
+  deleteAnnouncement: { roles: MGMT, write: true, fn: deleteAnnouncement_ },
+  leaderboard:      { roles: ['admin', 'manager', 'teacher', 'onlinetrainer', 'parent', 'student'], fn: leaderboard_ },
+  absentees:        { roles: ABSENT_VIEW, fn: absentees_ },
+  saveLogo:         { roles: ADMIN, write: true, fn: saveLogo_ },
+  saveProduct:      { roles: ADMIN, write: true, fn: saveProduct_ },
+  createBill:       { roles: BILLERS, write: true, fn: createBill_ },
+  studentItems:     { roles: BILLERS, fn: studentItems_ },
+  collectItem:      { roles: BILLERS, write: true, fn: collectItem_ },
+  giveItem:         { roles: BILLERS, write: true, fn: giveItem_ },
+  bills:            { roles: BILLERS, fn: bills_ },
+  billingSummary:   { roles: SALES, fn: billingSummary_ },
+};
+
+/** Every screen of the app talks to the server through this one function. */
+function api(token, action, args) {
+  const raw = CacheService.getScriptCache().get('t_' + token);
+  if (!raw) throw new Error('SESSION_EXPIRED');
+  const user = JSON.parse(raw);
+  const h = ACTIONS[action];
+  if (!h) throw new Error('Unknown action: ' + action);
+  if (h.roles.indexOf(user.role) < 0) throw new Error('You are not allowed to do this.');
+  let lock = null;
+  if (h.write) { lock = LockService.getScriptLock(); lock.waitLock(30000); }
+  try {
+    CACHE_ = {};
+    return JSON.parse(JSON.stringify(h.fn(args || {}, user, token)));
+  } finally {
+    if (lock) lock.releaseLock();
+  }
+}
+
+/* ======================= SHEET HELPERS ======================= */
+
+let CACHE_ = {};
+function ss_() { return SpreadsheetApp.getActive(); }
+function tz_() { return ss_().getSpreadsheetTimeZone() || 'Asia/Kolkata'; }
+function sheet_(name) {
+  const s = ss_().getSheetByName(name);
+  if (!s) throw new Error('Sheet "' + name + '" not found. Please run setup first.');
+  return s;
+}
+function norm_(v, tz) {
+  if (v === null || v === undefined) return '';
+  if (v instanceof Date) return Utilities.formatDate(v, tz, 'yyyy-MM-dd');
+  return String(v).trim();
+}
+function readTable_(name) {
+  if (CACHE_[name]) return CACHE_[name];
+  const s = sheet_(name), tz = tz_();
+  const vals = s.getDataRange().getValues();
+  const head = (vals[0] || []).map(String);
+  const out = [];
+  for (let i = 1; i < vals.length; i++) {
+    const r = vals[i];
+    if (!r.some(function (c) { return c !== '' && c !== null; })) continue;
+    const o = { _row: i + 1 };
+    head.forEach(function (h, j) { if (h) o[h] = norm_(r[j], tz); });
+    out.push(o);
+  }
+  CACHE_[name] = out;
+  return out;
+}
+function toRow_(name, o) {
+  return SCHEMA[name].map(function (h) { return (o[h] === undefined || o[h] === null) ? '' : String(o[h]); });
+}
+function appendObjs_(name, objs) {
+  if (!objs || !objs.length) return;
+  const s = sheet_(name), n = SCHEMA[name].length;
+  const r = s.getRange(s.getLastRow() + 1, 1, objs.length, n);
+  r.setNumberFormat('@');
+  r.setValues(objs.map(function (o) { return toRow_(name, o); }));
+  delete CACHE_[name];
+}
+function updateObj_(name, o) {
+  const r = sheet_(name).getRange(o._row, 1, 1, SCHEMA[name].length);
+  r.setNumberFormat('@');
+  r.setValues([toRow_(name, o)]);
+  delete CACHE_[name];
+}
+function deleteRows_(name, objs) {
+  if (!objs.length) return;
+  const s = sheet_(name);
+  objs.map(function (o) { return o._row; }).sort(function (a, b) { return b - a; })
+    .forEach(function (r) { s.deleteRow(r); });
+  delete CACHE_[name];
+}
+function clean_(o) { const c = Object.assign({}, o); delete c._row; return c; }
+function groupBy_(arr, key) {
+  const m = {};
+  arr.forEach(function (x) { (m[x[key]] = m[x[key]] || []).push(x); });
+  return m;
+}
+function num_(v, d) { const n = Number(v); return (v === '' || v === null || v === undefined || isNaN(n)) ? d : n; }
+function uid_() { return Utilities.getUuid().replace(/-/g, '').slice(0, 10).toUpperCase(); }
+function pin_(len) { let p = ''; for (let i = 0; i < (len || 4); i++) p += Math.floor(Math.random() * 10); return p.charAt(0) === '0' ? '7' + p.slice(1) : p; }
+function byName_(a, b) { return String(a.Name).localeCompare(String(b.Name)); }
+function nextId_(prefix, ids) {
+  let max = 0;
+  ids.forEach(function (id) {
+    if (String(id).toUpperCase().indexOf(prefix.toUpperCase()) !== 0) return;
+    const n = parseInt(String(id).slice(prefix.length), 10); if (n > max) max = n;
+  });
+  return prefix + String(max + 1).padStart(3, '0');
+}
+function key_(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
+
+/* ======================= SETTINGS ======================= */
+
+function settings_() {
+  const out = Object.assign({}, DEFAULT_SETTINGS);
+  if (ss_().getSheetByName('Settings')) readTable_('Settings').forEach(function (r) { if (r.Key) out[r.Key] = r.Value; });
+  return out;
+}
+function setSetting_(k, v) {
+  const row = readTable_('Settings').find(function (r) { return r.Key === k; });
+  if (row) { row.Value = v; updateObj_('Settings', row); } else appendObjs_('Settings', [{ Key: k, Value: v }]);
+}
+function batches_() {
+  return String(settings_().Batches).split(',').map(function (b) { return b.trim(); }).filter(String);
+}
+function publicSettings_(st) {
+  return {
+    InstituteName: st.InstituteName, DefaultMonths: num_(st.DefaultMonths, 4), DefaultProjects: num_(st.DefaultProjects, 8),
+    DefaultPPTs: num_(st.DefaultPPTs, 8), MonthlyTarget: num_(st.MonthlyTarget, 2), RequirePhoto: st.RequirePhoto !== 'No',
+    AbsentIrregular: num_(st.AbsentIrregular, 1), AbsentAction: num_(st.AbsentAction, 2), AbsentInactive: num_(st.AbsentInactive, 3),
+    Sources: list_(st.Sources), PaymentModes: list_(st.PaymentModes), CountryCode: st.CountryCode || '91', HasTemplate: !!st.PhotoTemplateId,
+    Msg: { FeeReminder: st.MsgFeeReminder, Receipt: st.MsgReceipt, Absent: st.MsgAbsent, Purchase: st.MsgPurchase },
+    TestQuestions: num_(st.TestQuestions, 5), TestPassMark: num_(st.TestPassMark, 4), RecordingDays: num_(st.RecordingDays, 30),
+    BatchCapacity: num_(st.BatchCapacity, 10), AppLogo: st.AppLogo || '', ReceiptLogo: st.ReceiptLogo || '', OnlineLockSlides: st.OnlineLockSlides !== 'No',
+  };
+}
+function list_(v) { return String(v || '').split(',').map(function (x) { return x.trim(); }).filter(String); }
+function money_(v) { const n = Number(String(v === undefined || v === null ? '' : v).replace(/[^0-9.\-]/g, '')); return isNaN(n) ? 0 : Math.round(n * 100) / 100; }
+function saveSettings_(a) {
+  const v = a.values || {};
+  Object.keys(DEFAULT_SETTINGS).forEach(function (k) {
+    if (['DriveFolderId', 'PhotoTemplateId', 'AppLogo', 'ReceiptLogo'].indexOf(k) >= 0 || v[k] === undefined) return;
+    const val = String(v[k]).trim();
+    if (!val) throw new Error('"' + k + '" cannot be empty');
+    setSetting_(k, val);
+  });
+  return settings_();
+}
+
+/* ======================= DATES ======================= */
+
+function today_() { return Utilities.formatDate(new Date(), tz_(), 'yyyy-MM-dd'); }
+function now_() { return Utilities.formatDate(new Date(), tz_(), 'yyyy-MM-dd HH:mm'); }
+function isDate_(s) { return /^\d{4}-\d{2}-\d{2}$/.test(String(s || '')); }
+function parseD_(s) { const p = String(s).split('-').map(Number); return new Date(Date.UTC(p[0], p[1] - 1, p[2])); }
+function fmtD_(d) { return d.toISOString().slice(0, 10); }
+function dow_(s) { return parseD_(s).getUTCDay(); }
+function addDays_(s, n) { if (!isDate_(s)) return ''; const d = parseD_(s); d.setUTCDate(d.getUTCDate() + n); return fmtD_(d); }
+function addMonths_(s, n) {
+  if (!isDate_(s)) return '';
+  const p = s.split('-').map(Number);
+  return fmtD_(new Date(Date.UTC(p[0], p[1] - 1 + n, p[2])));
+}
+function daysBetween_(a, b) { return Math.round((parseD_(b) - parseD_(a)) / 86400000); }
+/** The Saturday that starts the weekend a date belongs to (Mon–Fri belong to the weekend before). */
+function wk_(s) { return addDays_(s, -((dow_(s) + 1) % 7)); }
+/** Number of weekends (Saturdays) between two dates, both included. */
+function countSats_(from, to) {
+  if (!isDate_(from) || !isDate_(to) || to < from) return 0;
+  const first = addDays_(from, (6 - dow_(from) + 7) % 7);
+  return first > to ? 0 : Math.floor(daysBetween_(first, to) / 7) + 1;
+}
+/** Parse a date typed in many ways (2026-11-01, 01/11/2026, 1-11-2026) into yyyy-MM-dd. */
+function toIsoDate_(v) {
+  const s = String(v || '').trim();
+  if (!s) return '';
+  if (isDate_(s)) return s;
+  const m = s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})$/);
+  if (m) return m[3] + '-' + String(m[2]).padStart(2, '0') + '-' + String(m[1]).padStart(2, '0');
+  throw new Error('Date "' + s + '" not understood. Use YYYY-MM-DD or DD/MM/YYYY');
+}
+
+/* ======================= DRIVE FILES ======================= */
+
+function folder_(sub) {
+  const root = DriveApp.getFolderById(settings_().DriveFolderId);
+  if (!sub) return root;
+  const it = root.getFoldersByName(sub);
+  return it.hasNext() ? it.next() : root.createFolder(sub);
+}
+function fileId_(url) { const m = String(url || '').match(/\/d\/([\w-]+)/) || String(url || '').match(/[?&]id=([\w-]+)/); return m ? m[1] : ''; }
+function saveFile_(file, sub, keepPrivate) {
+  const blob = Utilities.newBlob(Utilities.base64Decode(file.data), file.mime || 'application/octet-stream', file.name || 'file');
+  const f = folder_(sub).createFile(blob);
+  if (!keepPrivate) { try { f.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (e) { /* domain may block */ } }
+  return 'https://drive.google.com/file/d/' + f.getId() + '/view';
+}
+
+/* ======================= COURSES ======================= */
+
+function coursesFull_() {
+  const levels = readTable_('Levels'), cur = groupBy_(readTable_('Curriculum'), 'LevelID'), mods = groupBy_(readTable_('Modules'), 'LevelID');
+  const qc = {}; readTable_('Questions').forEach(function (q) { const k = q.LevelID + '|' + Number(q.Day); qc[k] = (qc[k] || 0) + 1; });
+  return readTable_('Courses').map(function (c) {
+    return Object.assign(clean_(c), {
+      levels: levels.filter(function (l) { return l.CourseID === c.CourseID; })
+        .sort(function (a, b) { return Number(a.LevelNo) - Number(b.LevelNo); })
+        .map(function (l) {
+          return Object.assign(clean_(l), {
+            days: (cur[l.LevelID] || []).map(function (d) { return Object.assign(clean_(d), { QCount: qc[l.LevelID + '|' + Number(d.Day)] || 0 }); })
+              .sort(function (a, b) { return Number(a.Day) - Number(b.Day); }),
+            modules: moduleRanges_(mods[l.LevelID] || []),
+          });
+        }),
+    });
+  });
+}
+function findCourse_(v) {
+  const k = key_(v);
+  return readTable_('Courses').find(function (c) { return c.CourseID === v || key_(c.Name) === k; });
+}
+function findLevel_(courseId, v) {
+  const lv = readTable_('Levels').filter(function (l) { return l.CourseID === courseId; });
+  const k = key_(v), n = Number(String(v).replace(/^\s*level\s*/i, ''));
+  return lv.find(function (l) { return String(l.LevelNo) === String(v); }) ||
+    lv.find(function (l) { return key_(l.Name) === k; }) ||
+    lv.find(function (l) { return n && Number(l.LevelNo) === n; });
+}
+function levelRow_(courseId, no) {
+  return readTable_('Levels').find(function (l) { return l.CourseID === courseId && String(l.LevelNo) === String(no); });
+}
+function saveCourse_(a) {
+  const name = String(a.Name || '').trim();
+  if (!name) throw new Error('Course name is required');
+  const rows = readTable_('Courses');
+  if (rows.some(function (c) { return key_(c.Name) === key_(name) && c.CourseID !== a.CourseID; })) throw new Error('A course with this name already exists');
+  if (a.CourseID) {
+    const c = rows.find(function (x) { return x.CourseID === a.CourseID; });
+    if (!c) throw new Error('Course not found');
+    c.Name = name; c.Description = a.Description || ''; c.Active = a.Active === 'No' ? 'No' : 'Yes';
+    updateObj_('Courses', c);
+    return { CourseID: c.CourseID, courses: coursesFull_() };
+  }
+  const id = nextId_('C', rows.map(function (r) { return r.CourseID; }));
+  appendObjs_('Courses', [{ CourseID: id, Name: name, Description: a.Description || '', Active: 'Yes' }]);
+  // Optionally create N levels at once
+  const n = Math.min(20, num_(a.LevelCount, 0));
+  const st = settings_(), add = [];
+  for (let i = 1; i <= n; i++) {
+    add.push({ LevelID: id + '-' + uid_().slice(0, 5), CourseID: id, LevelNo: i, Name: 'Level ' + i,
+      Months: num_(a.Months, num_(st.DefaultMonths, 4)), Projects: num_(st.DefaultProjects, 8), PPTs: num_(st.DefaultPPTs, 8) });
+  }
+  appendObjs_('Levels', add);
+  return { CourseID: id, courses: coursesFull_() };
+}
+function deleteCourse_(a) {
+  if (readTable_('Students').some(function (s) { return s.CourseID === a.CourseID; })) {
+    throw new Error('Students are enrolled in this course. Set it to Active = No instead of deleting.');
+  }
+  const c = readTable_('Courses').find(function (x) { return x.CourseID === a.CourseID; });
+  if (!c) throw new Error('Course not found');
+  const lv = readTable_('Levels').filter(function (l) { return l.CourseID === a.CourseID; });
+  const ids = {}; lv.forEach(function (l) { ids[l.LevelID] = 1; });
+  deleteRows_('Curriculum', readTable_('Curriculum').filter(function (m) { return ids[m.LevelID]; }));
+  deleteRows_('Modules', readTable_('Modules').filter(function (m) { return ids[m.LevelID]; }));
+  deleteRows_('Questions', readTable_('Questions').filter(function (m) { return ids[m.LevelID]; }));
+  deleteRows_('Levels', lv);
+  deleteRows_('Courses', [c]);
+  return { courses: coursesFull_() };
+}
+function saveLevel_(a) {
+  const c = readTable_('Courses').find(function (x) { return x.CourseID === a.CourseID; });
+  if (!c) throw new Error('Course not found');
+  const no = Number(a.LevelNo), months = Number(a.Months);
+  if (!(no >= 1)) throw new Error('Level number must be 1 or more');
+  if (!(months > 0 && months <= 36)) throw new Error('Duration must be between 1 and 36 months');
+  const name = String(a.Name || '').trim() || ('Level ' + no);
+  const rows = readTable_('Levels');
+  if (rows.some(function (l) { return l.CourseID === a.CourseID && String(l.LevelNo) === String(no) && l.LevelID !== a.LevelID; })) {
+    throw new Error('Level number ' + no + ' already exists in this course');
+  }
+  const o = { CourseID: a.CourseID, LevelNo: no, Name: name, Months: months,
+    Projects: num_(a.Projects, 8), PPTs: num_(a.PPTs, 8) };
+  if (a.LevelID) {
+    const l = rows.find(function (x) { return x.LevelID === a.LevelID; });
+    if (!l) throw new Error('Level not found');
+    if (String(l.LevelNo) !== String(no) && readTable_('Students').some(function (s) {
+      return s.CourseID === l.CourseID && [s.FromLevel, s.ToLevel, s.CurrentLevel].map(String).indexOf(String(l.LevelNo)) >= 0;
+    })) throw new Error('Students use this level number, so it cannot be renumbered. You can still rename it.');
+    Object.assign(l, o); updateObj_('Levels', l);
+  } else appendObjs_('Levels', [Object.assign({ LevelID: a.CourseID + '-' + uid_().slice(0, 5) }, o)]);
+  return { courses: coursesFull_() };
+}
+function deleteLevel_(a) {
+  const l = readTable_('Levels').find(function (x) { return x.LevelID === a.LevelID; });
+  if (!l) throw new Error('Level not found');
+  if (readTable_('Students').some(function (s) {
+    return s.CourseID === l.CourseID && Number(s.FromLevel) <= Number(l.LevelNo) && Number(s.ToLevel) >= Number(l.LevelNo);
+  })) throw new Error('Students are enrolled in this level, so it cannot be deleted.');
+  deleteRows_('Curriculum', readTable_('Curriculum').filter(function (m) { return m.LevelID === l.LevelID; }));
+  deleteRows_('Modules', readTable_('Modules').filter(function (m) { return m.LevelID === l.LevelID; }));
+  deleteRows_('Questions', readTable_('Questions').filter(function (m) { return m.LevelID === l.LevelID; }));
+  deleteRows_('Levels', [l]);
+  return { courses: coursesFull_() };
+}
+function saveCurriculum_(a) {
+  const D = Number(a.Day);
+  if (!readTable_('Levels').some(function (l) { return l.LevelID === a.LevelID; })) throw new Error('Level not found');
+  if (!D) throw new Error('Day number is required');
+  if (!String(a.Topic || '').trim()) throw new Error('Topic is required');
+  let url = String(a.MaterialURL || '').trim();
+  if (a.file && a.file.data) url = saveFile_(a.file, 'Materials', true);   // study materials stay PRIVATE
+  const ex = readTable_('Curriculum').find(function (r) { return r.LevelID === a.LevelID && Number(r.Day) === D; });
+  const o = { LevelID: a.LevelID, Day: D, Topic: String(a.Topic).trim(), Details: a.Details || '', Outcome: a.Outcome || '',
+    MaterialName: a.MaterialName || (a.file && a.file.name) || (ex && ex.MaterialName) || '',
+    MaterialURL: url || (ex && ex.MaterialURL) || '' };
+  if (ex) { Object.assign(ex, o); updateObj_('Curriculum', ex); } else appendObjs_('Curriculum', [o]);
+  return { courses: coursesFull_() };
+}
+/** Paste many rows at once: each line "Day | Topic | Learning outcome | Details | Material link" (tab or |) */
+function importCurriculum_(a) {
+  let n = 0;
+  String(a.text || '').split(/\r?\n/).forEach(function (line) {
+    const p = line.split(/\t|\|/).map(function (x) { return x.trim(); });
+    const d = Number(String(p[0]).replace(/^day\s*/i, ''));
+    if (p.length < 2 || !d) return;
+    saveCurriculum_({ LevelID: a.LevelID, Day: d, Topic: p[1], Outcome: p[2] || '', Details: p[3] || '', MaterialURL: p[4] || '' });
+    n++;
+  });
+  if (!n) throw new Error('No rows found. Each line should start with the day number, then the topic.');
+  return { count: n, courses: coursesFull_() };
+}
+function deleteCurriculum_(a) {
+  deleteRows_('Curriculum', readTable_('Curriculum').filter(function (r) { return r.LevelID === a.LevelID && Number(r.Day) === Number(a.Day); }));
+  return { courses: coursesFull_() };
+}
+
+/* ======================= PROGRESS ENGINE ======================= */
+
+function ctx_() {
+  const c = {
+    st: settings_(), today: today_(), students: readTable_('Students'), att: readTable_('Attendance'),
+    prog: readTable_('Progress'), tasks: readTable_('Tasks'), hist: readTable_('LevelHistory'),
+    sessions: readTable_('Sessions'), users: readTable_('Users'),
+  };
+  c.courseMap = {}; readTable_('Courses').forEach(function (x) { c.courseMap[x.CourseID] = x; });
+  c.levelMap = {}; readTable_('Levels').forEach(function (l) { c.levelMap[l.CourseID + '|' + l.LevelNo] = l; });
+  c.curBy = groupBy_(readTable_('Curriculum'), 'LevelID');
+  c.attBy = groupBy_(c.att, 'StudentID');
+  c.progBy = groupBy_(c.prog, 'StudentID');
+  c.tasksBy = groupBy_(c.tasks, 'StudentID');
+  c.histBy = groupBy_(c.hist, 'StudentID');
+  c.names = {}; c.users.forEach(function (u) { c.names[u.Username] = u.Name || u.Username; });
+  // Weekends on which the institute actually held classes (holidays are not counted as absence)
+  const wks = {}; c.att.forEach(function (a) { wks[wk_(a.Date)] = 1; });
+  c.classWks = Object.keys(wks).sort();
+  const d = dow_(c.today);
+  c.ongoingWk = (d === 6 || d === 0) ? wk_(c.today) : '';
+  c.lastDoneWk = c.ongoingWk ? addDays_(c.ongoingWk, -7) : wk_(c.today);
+  c.modsBy = {}; const mg = groupBy_(readTable_('Modules'), 'LevelID');
+  Object.keys(mg).forEach(function (k) { c.modsBy[k] = moduleRanges_(mg[k]); });
+  c.marksBy = groupBy_(readTable_('Marks'), 'StudentID');
+  c.attemptsBy = groupBy_(readTable_('Attempts'), 'StudentID');
+  c.qCount = {}; readTable_('Questions').forEach(function (q) { const k = q.LevelID + '|' + Number(q.Day); c.qCount[k] = (c.qCount[k] || 0) + 1; });
+  c.oclsBy = groupBy_(readTable_('OnlineClasses'), 'BatchID');
+  c.oattBy = groupBy_(readTable_('OnlineAttendance'), 'StudentID');
+  c.batchMap = {}; readTable_('OnlineBatches').forEach(function (b) { c.batchMap[b.BatchID] = b; });
+  return c;
+}
+function needPhoto_(c) { return (c ? c.st : settings_()).RequirePhoto !== 'No'; }
+function entryDone_(e, c) { return !!e && (!!e.PhotoURL || !needPhoto_(c)); }
+
+/** Works out everything about one student. */
+function summarize_(s, c) {
+  const st = c.st, today = c.today, id = s.StudentID, active = s.Status === 'Active';
+  const course = c.courseMap[s.CourseID] || {}, lv = c.levelMap[s.CourseID + '|' + s.CurrentLevel] || {};
+  const months = num_(lv.Months, num_(st.DefaultMonths, 4)), target = num_(st.MonthlyTarget, 2);
+  const projTarget = num_(lv.Projects, num_(st.DefaultProjects, 8)), pptTarget = num_(lv.PPTs, num_(st.DefaultPPTs, 8));
+  const start = s.LevelStartDate, due = addMonths_(start, months), lastDay = addDays_(due, -1);
+
+  // Level timing in weekends
+  const totalWks = countSats_(start, lastDay);
+  const doneWks = countSats_(start, today < lastDay ? today : lastDay);
+  const hist = c.histBy[id] || [];
+  const lr = hist.filter(function (h) { return h.CourseID === s.CourseID && String(h.LevelNo) === String(s.CurrentLevel); }).pop() || {};
+  const passed = lr.Result === 'Pass';
+  const daysLeft = isDate_(start) ? daysBetween_(today, due) : null;
+  const overdue = active && isDate_(start) && today >= due && !passed;
+
+  // Curriculum coverage from the trainer's updates
+  const days = (c.curBy[lv.LevelID] || []).length;
+  const entries = (c.progBy[id] || []).filter(function (e) { return e.CourseID === s.CourseID && String(e.LevelNo) === String(s.CurrentLevel); });
+  const covered = {}; entries.forEach(function (e) { if (e.Day) covered[e.Day] = 1; });
+  const coveredN = Object.keys(covered).length;
+  const maxDay = Object.keys(covered).reduce(function (m, d) { return Math.max(m, Number(d)); }, 0);
+
+  // Attendance: offline students are counted by weekend, online students by the classes of their online batch
+  const online = s.Mode === 'Online';
+  const firstStart = hist.map(function (h) { return h.StartDate; }).concat([start, s.JoinDate]).filter(isDate_).sort()[0] || start;
+  let streak = 0, missedWks = [], presentWks = 0, heldN = 0, lastSeen = '', coveredN2 = coveredN, nextDay2 = maxDay + 1;
+  if (!online) {
+    const attended = {}; (c.attBy[id] || []).forEach(function (a) { attended[wk_(a.Date)] = a.Date; });
+    const held = c.classWks.filter(function (w) { return w >= wk_(firstStart) && w <= c.lastDoneWk; });
+    const heldLvl = held.filter(function (w) { return isDate_(start) && w >= wk_(start); });
+    if (!(c.ongoingWk && attended[c.ongoingWk])) {
+      for (let i = held.length - 1; i >= 0; i--) { if (attended[held[i]]) break; streak++; }
+    }
+    missedWks = heldLvl.filter(function (w) { return !attended[w]; });
+    presentWks = heldLvl.length - missedWks.length + (c.ongoingWk && attended[c.ongoingWk] ? 1 : 0);
+    heldN = heldLvl.length + (c.ongoingWk && attended[c.ongoingWk] ? 1 : 0);
+    lastSeen = (c.attBy[id] || []).map(function (a) { return a.Date; }).sort().pop() || '';
+  } else {
+    const joined = {}; (c.oattBy[id] || []).forEach(function (a) { if (a.Joined === 'Yes') joined[a.ClassID] = 1; });
+    const cls = (c.oclsBy[s.OnlineBatch] || []).filter(function (x) {
+      return x.Status !== 'Cancelled' && (x.Date < today || x.Status === 'Completed') && (!isDate_(firstStart) || x.Date >= firstStart);
+    }).sort(function (a, b) { return a.Date < b.Date ? -1 : 1; });
+    for (let i = cls.length - 1; i >= 0; i--) { if (joined[cls[i].ClassID]) break; streak++; }
+    const lvlCls = cls.filter(function (x) { return isDate_(start) && x.Date >= start; });
+    missedWks = lvlCls.filter(function (x) { return !joined[x.ClassID]; }).map(function (x) { return x.Date; });
+    heldN = lvlCls.length; presentWks = heldN - missedWks.length;
+    lastSeen = cls.filter(function (x) { return joined[x.ClassID]; }).map(function (x) { return x.Date; }).pop() || '';
+    const cv = {}; lvlCls.forEach(function (x) { if (x.Day) cv[x.Day] = 1; });
+    coveredN2 = Object.keys(cv).length;
+    nextDay2 = Object.keys(cv).reduce(function (m, d) { return Math.max(m, Number(d)); }, 0) + 1;
+  }
+  let attFlag = '';
+  if (active) {
+    if (streak >= num_(st.AbsentInactive, 3)) attFlag = 'Inactive';
+    else if (streak >= num_(st.AbsentAction, 2)) attFlag = 'Take action';
+    else if (streak >= num_(st.AbsentIrregular, 1)) attFlag = 'Not regular';
+  }
+
+  // Projects & PPTs for the current level
+  const tasks = (c.tasksBy[id] || []).filter(function (t) { return t.CourseID === s.CourseID && String(t.LevelNo) === String(s.CurrentLevel); });
+  const proj = tasks.filter(function (t) { return t.Type === 'Project' && t.Status === 'Completed'; });
+  const ppt = tasks.filter(function (t) { return t.Type === 'PPT' && t.Status === 'Completed'; });
+  const reassigned = tasks.filter(function (t) { return t.Reassigned === 'Yes'; }).length;
+  const missed = tasks.filter(function (t) { return t.Status === 'Missed'; }).length;
+  const open = tasks.filter(function (t) { return t.Status === 'Assigned' || t.Status === 'Reassigned'; });
+  const pendingLate = open.filter(function (t) { return t.DueDate && t.DueDate < today; }).length;
+
+  const monthly = [];
+  if (isDate_(start)) {
+    for (let m = 1; m <= months; m++) {
+      const from = addMonths_(start, m - 1), to = addMonths_(start, m);
+      const inM = function (arr) { return arr.filter(function (t) { return t.CompletedDate >= from && t.CompletedDate < to; }).length; };
+      const p = inM(proj), q = inM(ppt), ended = today >= to, started = today >= from;
+      monthly.push({ month: m, from: from, to: addDays_(to, -1), weekends: countSats_(from, addDays_(to, -1)), projects: p, ppts: q, target: target,
+        state: !started ? 'Upcoming' : (p >= target && q >= target) ? 'Met' : ended ? 'Short' : 'In progress' });
+    }
+  }
+  const shortMonths = monthly.filter(function (x) { return x.state === 'Short'; }).map(function (x) { return x.month; });
+  const workPct = Math.round(Math.min(1, (proj.length + ppt.length) / ((projTarget + pptTarget) || 1)) * 100);
+  const coverPct = days ? Math.round(Math.min(1, coveredN2 / days) * 100) : 0;
+
+  // Module marks (out of 10), trainer ratings, online daily tests and one overall performance score
+  const mods = c.modsBy[lv.LevelID] || [];
+  const mine = {}; (c.marksBy[id] || []).forEach(function (m) { mine[m.ModuleID] = m; });
+  const modMarks = mods.map(function (m) {
+    const x = mine[m.ModuleID];
+    return { ModuleID: m.ModuleID, ModuleNo: m.ModuleNo, Name: m.Name, FromDay: m.FromDay, ToDay: m.ToDay, Marks: x ? Number(x.Marks) : null, Remarks: x ? x.Remarks : '' };
+  });
+  const gotMarks = modMarks.filter(function (m) { return m.Marks !== null; });
+  const marksTotal = gotMarks.reduce(function (n, m) { return n + m.Marks; }, 0);
+  const marksPct = gotMarks.length ? Math.round(marksTotal * 10 / gotMarks.length) : null;
+  const RV = { Excellent: 100, Good: 75, Average: 50, 'Needs improvement': 25 };
+  const rated = entries.filter(function (e) { return RV[e.Rating]; });
+  const ratingPct = rated.length ? Math.round(rated.reduce(function (n, e) { return n + RV[e.Rating]; }, 0) / rated.length) : null;
+  const tests = online ? testState_(id, lv, c) : null;
+  const attPctV = heldN ? Math.round(presentWks * 100 / heldN) : null;
+  const comps = [[marksPct, 40], [attPctV, 25]].concat(online
+    ? [[tests.testPct, 20], [tests.daysWithTests ? Math.round(tests.passed * 100 / tests.daysWithTests) : null, 15]]
+    : [[workPct, 20], [ratingPct, 15]]);
+  const used = comps.filter(function (x) { return x[0] !== null && x[0] !== undefined; });
+  const score = used.length ? Math.round(used.reduce(function (n, x) { return n + x[0] * x[1]; }, 0) / used.reduce(function (n, x) { return n + x[1]; }, 0)) : null;
+  const batch = c.batchMap[s.OnlineBatch] || {};
+
+  const alerts = [];
+  if (active) {
+    if (overdue) alerts.push('Level time crossed');
+    if (attFlag) alerts.push(attFlag);
+    if (reassigned) alerts.push('Reassigned work: ' + reassigned);
+    if (missed) alerts.push('Missed work: ' + missed);
+    if (pendingLate) alerts.push('Overdue work: ' + pendingLate);
+    if (shortMonths.length) alerts.push('Below monthly target (month ' + shortMonths.join(', ') + ')');
+  }
+  const serious = overdue || attFlag === 'Inactive' || attFlag === 'Take action' || missed > 0;
+  return {
+    StudentID: id, Name: s.Name, Grade: s.Grade, School: s.School, Status: s.Status, CourseID: s.CourseID,
+    ParentName: s.ParentName, Phone1: s.ParentPhone1, Phone2: s.ParentPhone2,
+    Course: course.Name || '?', LevelNo: s.CurrentLevel, LevelName: lv.Name || ('Level ' + s.CurrentLevel),
+    FromLevel: s.FromLevel, ToLevel: s.ToLevel, LevelStartDate: start, DueDate: due, Months: months, DaysLeft: daysLeft,
+    Overdue: overdue, TestResult: lr.Result || '', totalWks: totalWks, doneWks: doneWks,
+    days: days, covered: coveredN2, nextDay: nextDay2, coverPct: coverPct, LevelID: lv.LevelID || '',
+    Mode: online ? 'Online' : 'Offline', OnlineBatch: s.OnlineBatch || '', BatchName: batch.Name || '',
+    modMarks: modMarks, marksTotal: marksTotal, marksOutOf: gotMarks.length * 10, marksPct: marksPct, ratingPct: ratingPct,
+    tests: tests, score: score,
+    present: presentWks, held: heldN, attPct: attPctV,
+    absentStreak: streak, attFlag: attFlag, missedWks: missedWks, lastSeen: lastSeen,
+    projDone: proj.length, pptDone: ppt.length, projTarget: projTarget, pptTarget: pptTarget,
+    reassigned: reassigned, missed: missed, openCount: open.length, pendingLate: pendingLate,
+    monthly: monthly, workPct: workPct, alerts: alerts,
+    health: !active ? s.Status : serious ? 'Critical' : alerts.length ? 'Watch' : 'Good',
+  };
+}
+
+/* ======================= BOOTSTRAP / DASHBOARD ======================= */
+
+function bootstrap_(a, u) {
+  const st = settings_();
+  let courses = coursesFull_();
+  const out = { user: u, batches: batches_(), settings: publicSettings_(st), today: today_() };
+  if (u.role === 'teacher') {
+    const me = readTable_('Users').find(function (x) { return x.Username === u.username; }) || {};
+    const allowed = list_(me.Courses);
+    out.myCourses = allowed.length ? allowed : courses.map(function (c) { return c.CourseID; });
+    courses = courses.map(function (c) {   // other courses: only names & topics (no PPTs / outcomes)
+      if (out.myCourses.indexOf(c.CourseID) >= 0) return c;
+      return Object.assign({}, c, { restricted: true, levels: c.levels.map(function (l) {
+        return Object.assign({}, l, { days: l.days.map(function (d) { return { Day: d.Day, Topic: d.Topic }; }) });
+      }) });
+    });
+  }
+  if (u.role === 'onlinetrainer') {   // online tutors see the courses of their own batches
+    out.myCourses = readTable_('OnlineBatches').filter(function (b) { return b.Trainer === u.username; }).map(function (b) { return b.CourseID; });
+    courses = courses.map(function (c) { return out.myCourses.indexOf(c.CourseID) >= 0 ? c : Object.assign({}, c, { restricted: true }); });
+  }
+  if (u.role === 'parent' || u.role === 'student') {
+    const me = readTable_('Students').find(function (x) { return x.StudentID === u.studentId; }) || {};
+    out.myMode = me.Mode === 'Online' ? 'Online' : 'Offline';
+  }
+  out.courses = u.role === 'admin' ? courses : hideLinks_(courses);
+  if (BILLERS.indexOf(u.role) >= 0) {
+    out.products = readTable_('Products').map(clean_).filter(function (p) { return p.Active !== 'No' || u.role === 'admin'; });
+    out.staffNames = readTable_('Users').filter(function (x) { return ['admin', 'manager', 'frontdesk', 'teacher'].indexOf(x.Role) >= 0 && x.Active !== 'No'; })
+      .map(function (x) { return x.Name || x.Username; }).sort();
+  }
+  if (STAFF.indexOf(u.role) >= 0) {
+    out.students = readTable_('Students').map(function (s) {
+      return { StudentID: s.StudentID, Name: s.Name, Grade: s.Grade, School: s.School, CourseID: s.CourseID,
+        CurrentLevel: s.CurrentLevel, FromLevel: s.FromLevel, ToLevel: s.ToLevel, Status: s.Status };
+    }).sort(byName_);
+  }
+  if (SALES.indexOf(u.role) >= 0) {
+    out.closers = readTable_('Users').filter(function (x) { return SALES.indexOf(x.Role) >= 0 && x.Active !== 'No'; })
+      .map(function (x) { return { Username: x.Username, Name: x.Name || x.Username, Role: x.Role }; });
+  }
+  return out;
+}
+
+function studentList_(a, u) {
+  const c = ctx_(), mineB = u && u.role === 'onlinetrainer' ? myBatchIds_(u) : null;
+  return c.students.filter(function (s) { return !mineB || mineB.indexOf(s.OnlineBatch) >= 0; })
+    .slice().sort(byName_).map(function (s) { return summarize_(s, c); });
+}
+
+function sessionInfo_(sess, c) {
+  const present = c.att.filter(function (a) { return a.SessionID === sess.SessionID; });
+  const entries = c.prog.filter(function (e) { return e.SessionID === sess.SessionID; });
+  const done = {}; entries.forEach(function (e) { if (entryDone_(e, c)) done[e.StudentID] = 1; });
+  const pend = present.filter(function (a) { return !done[a.StudentID]; }).length;
+  return Object.assign(clean_(sess), { TeacherName: c.names[sess.Teacher] || sess.Teacher, students: present.length,
+    updated: present.length - pend, pending: pend });
+}
+
+function dashboard_(a) {
+  a = a || {};
+  const c = ctx_();
+  const split = ['Offline', 'Online'].map(function (m) {
+    const l = c.students.filter(function (s) { return modeOf_(s) === m; });
+    const st = function (x) { return l.filter(function (s) { return s.Status === x; }).length; };
+    return { Mode: m, Total: l.length, Active: st('Active'), Discontinued: st('Discontinued'), Completed: st('Completed'), OnHold: st('On hold') };
+  });
+  if (a.StudentMode) c.students = c.students.filter(function (s) { return modeOf_(s) === a.StudentMode; });
+  const sums = c.students.map(function (s) { return summarize_(s, c); });
+  const active = sums.filter(function (s) { return s.Status === 'Active'; });
+  const cnt = function (f) { return active.filter(f).length; };
+  const byStatus = function (x) { return sums.filter(function (s) { return s.Status === x; }).length; };
+  const sess = c.sessions.map(function (x) { return sessionInfo_(x, c); });
+  const pendingSessions = sess.filter(function (x) { return x.pending > 0; }).sort(function (a, b) { return a.Date < b.Date ? 1 : -1; });
+  const stats = {
+    total: sums.length, active: active.length, completed: byStatus('Completed'), discontinued: byStatus('Discontinued'), onhold: byStatus('On hold'),
+    irregular: cnt(function (s) { return s.attFlag === 'Not regular'; }),
+    takeAction: cnt(function (s) { return s.attFlag === 'Take action'; }),
+    inactive: cnt(function (s) { return s.attFlag === 'Inactive'; }),
+    regular: cnt(function (s) { return !s.attFlag; }),
+    overdue: cnt(function (s) { return s.Overdue; }),
+    weakWork: cnt(function (s) { return s.reassigned || s.missed || s.pendingLate; }),
+    testSoon: cnt(function (s) { return !s.Overdue && s.DaysLeft !== null && s.DaysLeft <= 14 && s.TestResult !== 'Pass'; }),
+    pendingUpdates: pendingSessions.reduce(function (n, x) { return n + x.pending; }, 0),
+  };
+  const lastWk = c.ongoingWk || c.lastDoneWk;
+  const weekend = sess.filter(function (x) { return wk_(x.Date) === lastWk; }).sort(function (a, b) { return (a.Date + a.Batch).localeCompare(b.Date + b.Batch); });
+  const courses = coursesFull_().map(function (co) {
+    return { Name: co.Name, levels: co.levels.map(function (l) {
+      return { Name: l.Name, LevelNo: l.LevelNo, students: active.filter(function (s) { return s.CourseID === co.CourseID && String(s.LevelNo) === String(l.LevelNo); }).length };
+    }), total: active.filter(function (s) { return s.CourseID === co.CourseID; }).length };
+  });
+  const since = addDays_(c.today, -14), sname = {};
+  c.students.forEach(function (s) { sname[s.StudentID] = s.Name; });
+  const comments = readTable_('Comments').filter(function (x) { return x.ByRole === 'parent' && x.Timestamp.slice(0, 10) >= since; })
+    .map(function (x) { return Object.assign(clean_(x), { StudentName: sname[x.StudentID] || x.StudentID }); })
+    .sort(function (a, b) { return a.Timestamp < b.Timestamp ? 1 : -1; }).slice(0, 15);
+  const attention = active.filter(function (s) { return s.alerts.length; })
+    .sort(function (a, b) { return b.absentStreak - a.absentStreak || b.alerts.length - a.alerts.length; });
+  const fc = feeCtx_(), fr = c.students.map(function (x) { return feeRow_(x, fc); }).filter(function (x) { return x.Status !== 'Discontinued'; });
+  const month = c.today.slice(0, 7);
+  const fees = {
+    collectedMonth: readTable_('Payments').filter(function (p) { return p.Date.slice(0, 7) === month; }).reduce(function (n, p) { return n + money_(p.Amount); }, 0),
+    overdueAmount: fr.reduce(function (n, x) { return n + x.Overdue; }, 0), overdueStudents: fr.filter(function (x) { return x.Overdue > 0; }).length,
+    pendingTotal: fr.reduce(function (n, x) { return n + x.Pending; }, 0), dueSoon: fr.filter(function (x) { return x.State === 'Due soon'; }).length,
+    noJoin: fr.filter(function (x) { return x.Status === 'Active' && !x.JoinDate; }).length,
+    itemsPending: fr.reduce(function (n, x) { return n + x.ItemsPending; }, 0),
+  };
+  fees.collectedYear = readTable_('Payments').filter(function (p) { return p.Date.slice(0, 4) === c.today.slice(0, 4) && (!a.StudentMode || c.students.some(function (s) { return s.StudentID === p.StudentID; })); })
+    .reduce(function (n, p) { return n + money_(p.Amount); }, 0);
+  if (a.StudentMode) fees.collectedMonth = readTable_('Payments').filter(function (p) { return p.Date.slice(0, 7) === month && c.students.some(function (s) { return s.StudentID === p.StudentID; }); })
+    .reduce(function (n, p) { return n + money_(p.Amount); }, 0);
+  return { stats: stats, attention: attention, pendingSessions: pendingSessions, weekend: weekend, weekendOf: lastWk, split: split, mode: a.StudentMode || '',
+    courses: courses, comments: comments, today: c.today, fees: fees };
+}
+
+/* ======================= STUDENT REPORT ======================= */
+
+function studentReport_(a, u) {
+  const id = (u.role === 'parent' || u.role === 'student') ? u.studentId : a.StudentID;
+  const c = ctx_();
+  const s = c.students.find(function (x) { return x.StudentID === id; });
+  if (!s) throw new Error('Student not found');
+  if (u.role === 'onlinetrainer' && myBatchIds_(u).indexOf(s.OnlineBatch) < 0) throw new Error('This student is not in your online batch');
+  const sum = summarize_(s, c);
+  const lname = function (co, no) { const l = c.levelMap[co + '|' + no]; return l ? l.Name : 'Level ' + no; };
+  const history = (c.histBy[id] || []).map(function (h) {
+    return Object.assign(clean_(h), { Course: (c.courseMap[h.CourseID] || {}).Name || '', LevelName: lname(h.CourseID, h.LevelNo) });
+  }).sort(function (x, y) { return x.StartDate < y.StartDate ? -1 : 1; });
+  const comments = groupBy_(readTable_('Comments').filter(function (x) { return x.StudentID === id; }).map(clean_)
+    .sort(function (x, y) { return x.Timestamp < y.Timestamp ? -1 : 1; }), 'EntryID');
+  const entries = {}; (c.progBy[id] || []).forEach(function (e) { entries[e.SessionID] = e; });
+  const diary = (c.attBy[id] || []).map(function (at) {
+    const e = entries[at.SessionID] || {};
+    return { Date: at.Date, Batch: at.Batch, Attendance: 'Present', Teacher: c.names[at.Teacher] || at.Teacher, EntryID: e.EntryID || '',
+      LevelName: e.LevelNo ? lname(e.CourseID, e.LevelNo) : '', Day: e.Day || '', Topic: e.Topic || '', Rating: e.Rating || '',
+      Notes: e.Notes || '', PhotoURL: e.PhotoURL || '', comments: comments[e.EntryID] || [] };
+  }).concat(sum.missedWks.map(function (w) {
+    return { Date: w, Batch: 'Weekend of ' + w, Attendance: 'Absent', comments: [] };
+  })).sort(function (x, y) { return x.Date < y.Date ? 1 : -1; });
+  if (s.Mode === 'Online') {   // online students: their batch's classes, joined or missed, with recordings
+    diary.length = 0;
+    const joined = {}; (c.oattBy[id] || []).forEach(function (a) { if (a.Joined === 'Yes') joined[a.ClassID] = 1; });
+    const b = c.batchMap[s.OnlineBatch] || {};
+    (c.oclsBy[s.OnlineBatch] || []).filter(function (x) { return x.Status !== 'Cancelled' && (!isDate_(s.JoinDate) || x.Date >= s.JoinDate); })
+      .sort(function (x, y) { return x.Date < y.Date ? 1 : -1; }).forEach(function (x) {
+        diary.push({ Date: x.Date, Batch: 'Online · ' + (b.Name || ''), Attendance: joined[x.ClassID] ? 'Present' : 'Absent', Online: true,
+          Teacher: c.names[x.Trainer] || x.Trainer, Day: x.Day, Topic: x.Topic, RecordingURL: x.RecordingURL, ExpiresOn: x.ExpiresOn, comments: [] });
+      });
+  }
+  const lv = c.levelMap[s.CourseID + '|' + s.CurrentLevel] || {};
+  const covered = {};
+  (c.progBy[id] || []).forEach(function (e) { if (e.CourseID === s.CourseID && String(e.LevelNo) === String(s.CurrentLevel) && e.Day) covered[e.Day] = e.Date; });
+  const materials = (c.curBy[lv.LevelID] || []).map(clean_).sort(function (x, y) { return Number(x.Day) - Number(y.Day); })
+    .map(function (m) { const h = !!m.MaterialURL; delete m.MaterialURL; return Object.assign(m, { CoveredOn: covered[m.Day] || '', HasMaterial: h,
+      Locked: s.Mode === 'Online' && c.st.OnlineLockSlides !== 'No' && sum.tests ? Number(m.Day) > sum.tests.unlockedUpTo : false }); });
+  const tasks = (c.tasksBy[id] || []).map(function (t) {
+    return Object.assign(clean_(t), { LevelName: lname(t.CourseID, t.LevelNo), TeacherName: c.names[t.Teacher] || t.Teacher });
+  }).sort(function (x, y) { return x.AssignedDate < y.AssignedDate ? 1 : -1; });
+  const student = clean_(s);
+  student.CourseName = sum.Course;
+  student.FromName = lname(s.CourseID, s.FromLevel); student.ToName = lname(s.CourseID, s.ToLevel);
+  return { student: student, summary: sum, history: history, diary: diary, tasks: tasks, materials: materials, today: c.today };
+}
+
+/* ======================= STUDENTS (admin) ======================= */
+
+function newHistory_(id, courseId, no, start) {
+  const l = levelRow_(courseId, no);
+  return { RecordID: uid_(), StudentID: id, CourseID: courseId, LevelNo: no, StartDate: start,
+    DueDate: addMonths_(start, num_(l && l.Months, num_(settings_().DefaultMonths, 4))), Result: 'Pending' };
+}
+function loginName_(base, users) {
+  let n = key_(base) || 'user', k = n, i = 2;
+  while (users.some(function (u) { return u.Username.toLowerCase() === k; })) k = n + '_' + (i++);
+  return k;
+}
+
+const STUDENT_TEXT = ['Grade', 'Age', 'School', 'Email', 'FatherName', 'MotherName', 'FatherOccupation', 'MotherOccupation',
+  'Address', 'ParentPhone2', 'Notes', 'SourceNote'];
+function ageFrom_(dob) {
+  if (!isDate_(dob)) return '';
+  const t = today_(); let y = Number(t.slice(0, 4)) - Number(dob.slice(0, 4));
+  if (t.slice(5) < dob.slice(5)) y--;
+  return y >= 0 ? String(y) : '';
+}
+function findCloser_(v) {
+  const k = key_(v);
+  if (!k) return null;
+  return readTable_('Users').find(function (x) { return SALES.indexOf(x.Role) >= 0 && (key_(x.Username) === k || key_(x.Name) === k); }) || null;
+}
+function findStudent_(v) {
+  const k = key_(v);
+  if (!k) return null;
+  return readTable_('Students').find(function (x) { return key_(x.StudentID) === k; }) ||
+    readTable_('Students').find(function (x) { return key_(x.Name) === k; }) || null;
+}
+function fixHistoryStart_(s) {
+  const h = readTable_('LevelHistory').filter(function (x) { return x.StudentID === s.StudentID && x.CourseID === s.CourseID && String(x.LevelNo) === String(s.CurrentLevel); }).pop();
+  if (!h) { appendObjs_('LevelHistory', [newHistory_(s.StudentID, s.CourseID, s.CurrentLevel, s.LevelStartDate)]); return; }
+  h.StartDate = s.LevelStartDate; h.DueDate = newHistory_(s.StudentID, s.CourseID, s.CurrentLevel, s.LevelStartDate).DueDate;
+  updateObj_('LevelHistory', h);
+}
+
+/** Enrol a new student (with fee plan, admission fee and kit) or edit an existing one. */
+function saveStudent_(a, u) {
+  u = u || { username: 'admin', role: 'admin', name: 'Admin' };
+  const name = String(a.Name || '').trim();
+  if (!name) throw new Error('Student name is required');
+  const course = findCourse_(a.CourseID || a.Course);
+  if (!course) throw new Error('Choose a course (add it first under Courses)');
+  const fromL = findLevel_(course.CourseID, a.FromLevel), toL = findLevel_(course.CourseID, a.ToLevel || a.FromLevel);
+  if (!fromL || !toL) throw new Error('Choose "from" and "to" levels that exist in ' + course.Name);
+  const from = Number(fromL.LevelNo), to = Number(toL.LevelNo);
+  if (from > to) throw new Error('"From level" cannot be after "To level"');
+  const phone1 = String(a.ParentPhone1 || '').trim();
+  if (!phone1) throw new Error('Phone number 1 is required');
+  const dob = toIsoDate_(a.DOB), join = toIsoDate_(a.JoinDate), admission = toIsoDate_(a.AdmissionDate);
+  const levelsInPlan = readTable_('Levels').filter(function (l) { return l.CourseID === course.CourseID && Number(l.LevelNo) >= from && Number(l.LevelNo) <= to; });
+  const autoMonths = levelsInPlan.reduce(function (n, l) { return n + num_(l.Months, 0); }, 0);
+  const duration = num_(a.DurationMonths, autoMonths);
+  if (duration && (duration < 1 || duration > 60)) throw new Error('Duration must be between 1 and 60 months');
+  let source = String(a.Source || '').trim();
+  const srcMatch = list_(settings_().Sources).find(function (x) { return key_(x) === key_(source); });
+  if (srcMatch) source = srcMatch;
+  let referredBy = '';
+  if (key_(source) === 'referral' && a.ReferredBy) {
+    const r = findStudent_(a.ReferredBy);
+    if (!r) throw new Error('Referred-by student "' + a.ReferredBy + '" not found (use roll number or exact name)');
+    referredBy = r.StudentID;
+  }
+  let closedBy = '';
+  if (a.ClosedBy) { const c = findCloser_(a.ClosedBy); if (!c) throw new Error('Closed-by person "' + a.ClosedBy + '" not found among managers / front desk'); closedBy = c.Username; }
+  else if (u.role === 'manager' || u.role === 'frontdesk') closedBy = u.username;
+  const mode = key_(a.Mode) === 'online' ? 'Online' : 'Offline';
+  const base = { Name: name, ParentPhone1: phone1, DOB: dob, CourseID: course.CourseID, DurationMonths: duration || '',
+    Source: source, ReferredBy: referredBy, ClosedBy: closedBy, Mode: mode };
+  STUDENT_TEXT.forEach(function (k) { base[k] = String(a[k] === undefined || a[k] === null ? '' : a[k]).trim(); });
+  if (!base.Age && dob) base.Age = ageFrom_(dob);
+  base.ParentName = base.FatherName || base.MotherName || String(a.ParentName || '').trim();
+  const rows = readTable_('Students');
+
+  if (a.editId) { // ---- edit existing
+    const s = rows.find(function (x) { return x.StudentID === a.editId; });
+    if (!s) throw new Error('Student not found');
+    if (referredBy === s.StudentID) throw new Error('A student cannot refer himself');
+    const changedCourse = s.CourseID !== course.CourseID;
+    const start = toIsoDate_(a.LevelStartDate);
+    Object.assign(s, base, { CourseID: s.CourseID });
+    if (admission) s.AdmissionDate = admission;
+    if (join) s.JoinDate = join;
+    let msg = 'Saved';
+    if (changedCourse) {
+      const st = start || join || today_();
+      Object.assign(s, { CourseID: course.CourseID, FromLevel: from, ToLevel: to, CurrentLevel: from, LevelStartDate: st, Status: 'Active', StatusDate: today_() });
+      appendObjs_('LevelHistory', [newHistory_(s.StudentID, course.CourseID, from, st)]);
+      msg = 'Moved to ' + course.Name + ', ' + fromL.Name + ' from ' + st;
+    } else {
+      s.FromLevel = from; s.ToLevel = to;
+      const hs = readTable_('LevelHistory').filter(function (h) { return h.StudentID === s.StudentID && h.CourseID === s.CourseID; });
+      const cur = hs.filter(function (h) { return String(h.LevelNo) === String(s.CurrentLevel); }).pop();
+      const reqLevel = a.CurrentLevel ? findLevel_(course.CourseID, a.CurrentLevel) : null;
+      if (cur && cur.Result === 'Pass' && Number(s.CurrentLevel) < to) {
+        const nl = Number(s.CurrentLevel) + 1, st = (start && start !== s.LevelStartDate) ? start : today_();
+        Object.assign(s, { CurrentLevel: nl, LevelStartDate: st, Status: 'Active', StatusDate: today_() });
+        appendObjs_('LevelHistory', [newHistory_(s.StudentID, s.CourseID, nl, st)]);
+        msg = 'Course upgraded. Student moved to ' + (levelRow_(s.CourseID, nl) || {}).Name + ' from ' + st;
+      } else {
+        const lvl = reqLevel ? Number(reqLevel.LevelNo) : Number(s.CurrentLevel);
+        const st = start || s.LevelStartDate || (isDate_(s.JoinDate) ? s.JoinDate : '');
+        if (String(lvl) !== String(s.CurrentLevel) || st !== s.LevelStartDate) {
+          s.CurrentLevel = lvl; s.LevelStartDate = st;
+          fixHistoryStart_(s);
+        }
+      }
+    }
+    if (mode === 'Online' && a.OnlineBatch !== undefined && a.OnlineBatch !== s.OnlineBatch) { checkBatchSeat_(a.OnlineBatch, s); s.OnlineBatch = a.OnlineBatch; }
+    if (mode === 'Offline') s.OnlineBatch = '';
+    updateObj_('Students', s);
+    return { StudentID: s.StudentID, message: msg };
+  }
+
+  // ---- new student
+  let id = String(a.StudentID || '').trim().toUpperCase();
+  if (id) {
+    if (!/^[A-Z0-9\-\/]{1,20}$/.test(id)) throw new Error('Roll number can only have letters, numbers, - and /');
+    if (rows.some(function (r) { return r.StudentID.toUpperCase() === id; })) throw new Error('Roll number ' + id + ' already exists');
+  } else id = nextId_('S', rows.map(function (r) { return r.StudentID; }));
+  const st = toIsoDate_(a.LevelStartDate) || join || '';
+  let ob = '';
+  if (mode === 'Online' && a.OnlineBatch) { checkBatchSeat_(a.OnlineBatch, { CourseID: course.CourseID, CurrentLevel: from }); ob = a.OnlineBatch; }
+  appendObjs_('Students', [Object.assign({ StudentID: id, FromLevel: from, ToLevel: to, CurrentLevel: from, OnlineBatch: ob,
+    LevelStartDate: st, Status: 'Active', StatusDate: today_(), JoinDate: join, AdmissionDate: admission || today_() }, base)]);
+  appendObjs_('LevelHistory', [newHistory_(id, course.CourseID, from, st)]);
+  const users = readTable_('Users'), creds = [], add = [];
+  [[id, 'student', name], ['p' + id, 'parent', base.ParentName || ('Parent of ' + name)]].forEach(function (x) {
+    const un = loginName_(x[0], users.concat(add)), p = pin_(4);
+    creds.push({ Username: un, PIN: p, Role: x[1] });
+    add.push({ Username: un, PIN: p, Role: x[1], Name: x[2], StudentID: id, Phone: x[1] === 'parent' ? phone1 : '', Active: 'Yes' });
+  });
+  appendObjs_('Users', add);
+  const receipts = [];
+  const f = a.Fee || {};
+  if (money_(f.Total) > 0) {
+    saveFeePlan_({ StudentID: id, PlanType: f.PlanType, Total: f.Total, AdmissionFee: f.AdmissionFee, Installments: f.Installments, Notes: f.Notes }, u);
+    if (f.CollectAdmission && money_(f.AdmissionFee) > 0) {
+      receipts.push(addPayment_({ StudentID: id, Amount: f.AdmissionFee, Mode: f.Mode, Date: admission || today_(), Towards: 'Fee', Note: 'Admission fee', Reference: f.Reference }, u).payment);
+    }
+  }
+  const k = a.Kit || {};
+  if (String(k.Item || '').trim()) {
+    const r = savePurchase_({ StudentID: id, Type: 'Kit', Item: k.Item, Amount: k.Amount, Provided: k.Provided, Collect: k.Collected, Mode: k.Mode || f.Mode }, u);
+    if (r.payment) receipts.push(r.payment);
+  }
+  return { StudentID: id, credentials: creds, receipts: receipts, message: 'Student enrolled' };
+}
+
+/** Rows from an uploaded Excel / pasted table. Column names are matched loosely. */
+function importStudents_(a, u) {
+  const MAP = {
+    StudentID: ['rollno', 'rollnumber', 'roll', 'studentid', 'id', 'admissionno'],
+    Name: ['name', 'studentname', 'student'], Grade: ['grade', 'class', 'std', 'standard'], Age: ['age'],
+    DOB: ['dob', 'dateofbirth', 'birthdate'], Email: ['email', 'emailid', 'mail'],
+    School: ['school', 'schoolname'], Course: ['course', 'coursename', 'program'],
+    DurationMonths: ['duration', 'durationmonths', 'months', 'coursemonths'],
+    FromLevel: ['fromlevel', 'from', 'startlevel', 'level'], ToLevel: ['tolevel', 'to', 'endlevel'],
+    LevelStartDate: ['levelstartdate', 'startdate', 'start'],
+    AdmissionDate: ['admissiondate', 'dateofadmission'], JoinDate: ['joiningdate', 'joindate', 'doj', 'dateofjoining'],
+    FatherName: ['fathername', 'father'], MotherName: ['mothername', 'mother'],
+    FatherOccupation: ['fatheroccupation'], MotherOccupation: ['motheroccupation'],
+    ParentName: ['parentname', 'parent', 'guardian'], Address: ['address'],
+    ParentPhone1: ['phone1', 'phonenumber1', 'parentphone1', 'parentphone', 'phone', 'mobile', 'mobile1', 'contact'],
+    ParentPhone2: ['phone2', 'phonenumber2', 'parentphone2', 'mobile2', 'alternatephone', 'alternate'],
+    ClosedBy: ['closedby', 'salesperson', 'counsellor', 'closedperson'], Source: ['source', 'leadsource', 'howjoined', 'howdidtheyjoin'],
+    ReferredBy: ['referredby', 'referral', 'referrer', 'referralstudent'], SourceNote: ['sourcenote', 'branch', 'remarks'],
+    Mode: ['mode', 'classmode', 'onlineoffline', 'classtype'], OnlineBatch: ['onlinebatch', 'onlinebatchid'],
+    FeeTotal: ['totalfee', 'fee', 'fees', 'totalamount', 'coursefee'], FeeAdmission: ['admissionfee'],
+    FeeInstallments: ['installments', 'noofinstallments', 'emi'], AdmissionPaid: ['admissionfeepaid', 'admissionpaid'],
+  };
+  const done = [], errors = [];
+  (a.rows || []).forEach(function (r, i) {
+    const keyed = {}; Object.keys(r).forEach(function (k) { keyed[key_(k)] = r[k]; });
+    const o = {};
+    Object.keys(MAP).forEach(function (f) { const k = MAP[f].find(function (x) { return keyed[x] !== undefined && String(keyed[x]).trim() !== ''; }); o[f] = k ? String(keyed[k]).trim() : ''; });
+    if (!o.Name) return;
+    if (money_(o.FeeTotal) > 0) {
+      const n = num_(o.FeeInstallments, 1);
+      o.Fee = { Total: o.FeeTotal, AdmissionFee: o.FeeAdmission || 0, PlanType: n > 1 ? 'Installment' : 'Full', Installments: n,
+        CollectAdmission: /^(y|yes|paid|1|true)$/i.test(o.AdmissionPaid), Mode: 'Cash' };
+    }
+    try {
+      const res = saveStudent_(o, u);
+      done.push({ StudentID: res.StudentID, Name: o.Name, credentials: res.credentials });
+    } catch (e) { errors.push('Row ' + (i + 2) + ' (' + o.Name + '): ' + e.message); }
+  });
+  return { added: done, errors: errors };
+}
+
+function setStudentStatus_(a) {
+  if (STATUSES.indexOf(a.Status) < 0) throw new Error('Unknown status');
+  const s = readTable_('Students').find(function (x) { return x.StudentID === a.StudentID; });
+  if (!s) throw new Error('Student not found');
+  s.Status = a.Status; s.StatusDate = today_();
+  if (a.Note) s.Notes = (s.Notes ? s.Notes + ' | ' : '') + today_() + ' ' + a.Status + ': ' + a.Note;
+  updateObj_('Students', s);
+  return { message: s.Name + ' is now ' + a.Status };
+}
+
+/* ======================= USERS ======================= */
+
+function saveUser_(a) {
+  const un = String(a.Username || '').trim();
+  if (!/^[A-Za-z0-9._-]{3,}$/.test(un)) throw new Error('Username: at least 3 letters/numbers, no spaces');
+  const pin = String(a.PIN || '').trim();
+  if (!/^\d{4,8}$/.test(pin)) throw new Error('PIN must be 4 to 8 digits');
+  if (ALL.indexOf(a.Role) < 0) throw new Error('Choose a role');
+  if ((a.Role === 'parent' || a.Role === 'student') &&
+      !readTable_('Students').some(function (s) { return s.StudentID === a.StudentID; })) {
+    throw new Error('Choose which student this login belongs to');
+  }
+  const rows = readTable_('Users');
+  const ex = rows.find(function (x) { return x.Username.toLowerCase() === un.toLowerCase(); });
+  const o = { Username: un, PIN: pin, Role: a.Role, Name: a.Name || un, StudentID: a.StudentID || '', Phone: a.Phone || '',
+    Active: a.Active === 'No' ? 'No' : 'Yes' };
+  if (a.Courses !== undefined) o.Courses = a.Courses;
+  if (ex) {
+    const admins = rows.filter(function (x) { return x.Role === 'admin' && x.Active !== 'No'; }).length;
+    if (ex.Role === 'admin' && (o.Role !== 'admin' || o.Active === 'No') && admins <= 1) throw new Error('Keep at least one active admin');
+    Object.assign(ex, o); updateObj_('Users', ex);
+  } else appendObjs_('Users', [o]);
+  return true;
+}
+function listUsers_(a, u) {
+  const rows = readTable_('Users').map(clean_);
+  if (u.role === 'admin') return rows;
+  return rows.filter(function (x) { return STAFF.indexOf(x.Role) >= 0; })   // managers see staff, without PINs
+    .map(function (x) { const c = Object.assign({}, x); delete c.PIN; return c; });
+}
+/** Creates a staff login with an automatic ID: trainers T001…, managers M001…, front desk F001… */
+function createStaff_(a) {
+  const name = String(a.Name || '').trim();
+  const role = a.Role || 'teacher';
+  const prefix = { teacher: 'T', onlinetrainer: 'OT', manager: 'M', frontdesk: 'F', admin: 'A', billing: 'BILLING' }[role];
+  if (!prefix) throw new Error('Choose a role');
+  if (!name) throw new Error('Name is required');
+  const users = readTable_('Users');
+  const re = new RegExp('^' + prefix + '\\d+$', 'i');
+  let un = nextId_(prefix, users.filter(function (u) { return re.test(u.Username); }).map(function (u) { return u.Username.toUpperCase(); }));
+  if (role === 'billing' && !users.some(function (u) { return u.Username.toUpperCase() === 'BILLING'; })) un = 'BILLING';  // simple shared counter login
+  const pin = pin_(6);
+  appendObjs_('Users', [{ Username: un, PIN: pin, Role: role, Name: name, Phone: a.Phone || '', Active: 'Yes', Courses: (a.Courses || []).join(',') }]);
+  return { Username: un, PIN: pin, Name: name, Role: role };
+}
+function setUserCourses_(a) {
+  const u = readTable_('Users').find(function (x) { return x.Username === a.Username; });
+  if (!u) throw new Error('User not found');
+  const valid = readTable_('Courses').map(function (c) { return c.CourseID; });
+  u.Courses = (a.Courses || []).filter(function (c) { return valid.indexOf(c) >= 0; }).join(',');
+  updateObj_('Users', u);
+  return { ok: true };
+}
+function resetPin_(a) {
+  const u = readTable_('Users').find(function (x) { return x.Username === a.Username; });
+  if (!u) throw new Error('User not found');
+  u.PIN = pin_(STAFF.indexOf(u.Role) >= 0 ? 6 : 4);
+  updateObj_('Users', u);
+  return { Username: u.Username, PIN: u.PIN };
+}
+function deleteUser_(a, u) {
+  const rows = readTable_('Users');
+  const ex = rows.find(function (x) { return x.Username === a.Username; });
+  if (!ex) throw new Error('User not found');
+  if (ex.Username === u.username) throw new Error('You cannot delete your own login');
+  if (ex.Role === 'admin' && rows.filter(function (x) { return x.Role === 'admin'; }).length <= 1) throw new Error('Keep at least one admin');
+  if (ex.Role === 'teacher' && readTable_('Sessions').some(function (s) { return s.Teacher === ex.Username; })) {
+    throw new Error('This trainer has class records. Set Active = No instead, so the history stays.');
+  }
+  if (readTable_('Students').some(function (s) { return s.ClosedBy === ex.Username; }) ||
+      readTable_('Payments').some(function (p) { return p.ReceivedBy === ex.Username; })) {
+    throw new Error('This person has admissions or payments recorded. Set Active = No instead, so the history stays.');
+  }
+  deleteRows_('Users', [ex]);
+  return true;
+}
+
+/* ======================= CLASSES (sessions) ======================= */
+
+function getSession_(id, u, edit) {
+  const s = readTable_('Sessions').find(function (x) { return x.SessionID === id; });
+  if (!s) throw new Error('Class not found');
+  if (u.role === 'teacher' && s.Teacher !== u.username) throw new Error('This class belongs to another trainer');
+  return s;
+}
+
+function openSession_(a, u) {
+  if (batches_().indexOf(a.Batch) < 0) throw new Error('Choose a batch');
+  if (!isDate_(a.Date)) throw new Error('Choose the class date');
+  if (a.Date > today_()) throw new Error('You cannot open a class for a future date');
+  const rows = readTable_('Sessions');
+  const ex = rows.find(function (s) { return s.Date === a.Date && s.Batch === a.Batch && s.Teacher === u.username; });
+  if (ex) return { SessionID: ex.SessionID };
+  const id = 'CL-' + a.Date.replace(/-/g, '') + '-' + uid_().slice(0, 5);
+  appendObjs_('Sessions', [{ SessionID: id, Date: a.Date, Batch: a.Batch, Teacher: u.username, Status: 'Open', CreatedAt: now_() }]);
+  return { SessionID: id };
+}
+
+function sessions_(a, u) {
+  const c = ctx_();
+  return c.sessions.filter(function (s) {
+    return (u.role !== 'teacher' || s.Teacher === u.username) && (!a.Teacher || s.Teacher === a.Teacher) &&
+      (!a.Batch || s.Batch === a.Batch) && (!a.From || s.Date >= a.From) && (!a.To || s.Date <= a.To);
+  }).map(function (s) { return sessionInfo_(s, c); })
+    .sort(function (x, y) { return (y.Date + y.Batch).localeCompare(x.Date + x.Batch); }).slice(0, a.limit || 300);
+}
+
+function sessionDetail_(a, u) {
+  const sess = getSession_(a.SessionID, u);
+  const c = ctx_();
+  const info = sessionInfo_(sess, c);
+  const present = c.att.filter(function (x) { return x.SessionID === sess.SessionID; });
+  const students = present.map(function (at) {
+    const s = c.students.find(function (x) { return x.StudentID === at.StudentID; }) || { StudentID: at.StudentID, Name: '?' };
+    const sum = summarize_(s, c), lv = c.levelMap[s.CourseID + '|' + s.CurrentLevel] || {};
+    const e = c.prog.find(function (x) { return x.SessionID === sess.SessionID && x.StudentID === s.StudentID; });
+    const openTasks = (c.tasksBy[s.StudentID] || []).filter(function (t) { return t.Status === 'Assigned' || t.Status === 'Reassigned'; }).map(clean_);
+    const given = (c.tasksBy[s.StudentID] || []).filter(function (t) { return t.SessionID === sess.SessionID; }).map(clean_);
+    return { StudentID: s.StudentID, Name: s.Name, Grade: s.Grade, School: s.School, Course: sum.Course, LevelName: sum.LevelName,
+      LevelID: lv.LevelID || '', nextDay: sum.nextDay, covered: sum.covered, days: sum.days, attFlag: sum.attFlag,
+      projDone: sum.projDone, pptDone: sum.pptDone, projTarget: sum.projTarget, pptTarget: sum.pptTarget,
+      entry: e ? clean_(e) : null, done: entryDone_(e, c), openTasks: openTasks, given: given, MarkedAt: at.Timestamp };
+  }).sort(function (x, y) { return (x.done - y.done) || byName_(x, y); });
+  return { session: info, students: students, canEdit: u.role === 'admin' || sess.Teacher === u.username };
+}
+
+function markPresent_(a, u) {
+  const sess = getSession_(a.SessionID, u, true);
+  const s = readTable_('Students').find(function (x) { return x.StudentID === a.StudentID; });
+  if (!s) throw new Error('Student not found');
+  if (s.Status === 'Discontinued') throw new Error(s.Name + ' is marked Discontinued. Ask the admin to make the student Active first.');
+  if (s.Status === 'Completed') throw new Error(s.Name + ' has completed the course. Ask the admin to upgrade the course first.');
+  if (s.Mode === 'Online') throw new Error(s.Name + ' is an ONLINE student. Online attendance is marked by the online tutor.');
+  const att = readTable_('Attendance');
+  const dup = att.find(function (x) { return x.StudentID === s.StudentID && x.Date === sess.Date && x.Batch === sess.Batch; });
+  if (dup) {
+    if (dup.SessionID === sess.SessionID) return sessionDetail_(a, u);
+    const t = readTable_('Users').find(function (x) { return x.Username === dup.Teacher; });
+    throw new Error(s.Name + ' is already marked present in this batch by ' + (t ? t.Name : dup.Teacher));
+  }
+  appendObjs_('Attendance', [{ SessionID: sess.SessionID, Date: sess.Date, Batch: sess.Batch, StudentID: s.StudentID, Teacher: sess.Teacher, Timestamp: now_() }]);
+  let changed = false;
+  if (s.Status === 'On hold') { s.Status = 'Active'; s.StatusDate = today_(); changed = true; }
+  if (!isDate_(s.JoinDate) || s.JoinDate > sess.Date) { s.JoinDate = sess.Date; changed = true; }  // first class = joining date
+  if (!isDate_(s.LevelStartDate)) { s.LevelStartDate = sess.Date; changed = true; fixHistoryStart_(s); }
+  if (changed) updateObj_('Students', s);
+  if (sess.Status === 'Completed') { sess.Status = 'Open'; sess.CompletedAt = ''; updateObj_('Sessions', sess); }
+  return sessionDetail_(a, u);
+}
+
+function removePresent_(a, u) {
+  const sess = getSession_(a.SessionID, u, true);
+  deleteRows_('Attendance', readTable_('Attendance').filter(function (x) { return x.SessionID === sess.SessionID && x.StudentID === a.StudentID; }));
+  deleteRows_('Progress', readTable_('Progress').filter(function (x) { return x.SessionID === sess.SessionID && x.StudentID === a.StudentID; }));
+  return sessionDetail_(a, u);
+}
+
+function saveProgress_(a, u) {
+  const sess = getSession_(a.SessionID, u, true);
+  if (!readTable_('Attendance').some(function (x) { return x.SessionID === sess.SessionID && x.StudentID === a.StudentID; })) {
+    throw new Error('Mark the student present first');
+  }
+  const s = readTable_('Students').find(function (x) { return x.StudentID === a.StudentID; });
+  const lv = levelRow_(s.CourseID, s.CurrentLevel) || {};
+  if (RATINGS.indexOf(a.Rating) < 0) throw new Error('Choose how the student did (Excellent / Good / Average / Needs improvement)');
+  const cur = readTable_('Curriculum').find(function (m) { return m.LevelID === lv.LevelID && Number(m.Day) === Number(a.Day); });
+  const topic = String(a.Topic || '').trim() || (cur ? cur.Topic : '');
+  if (!topic) throw new Error('Choose the curriculum day (or type the topic) covered today');
+  const rows = readTable_('Progress');
+  const ex = rows.find(function (x) { return x.SessionID === sess.SessionID && x.StudentID === s.StudentID; });
+  let url = '';
+  if (a.photo && a.photo.data) {
+    url = saveFile_({ data: a.photo.data, mime: a.photo.mime || 'image/jpeg',
+      name: sess.Date + ' ' + sess.Batch + ' ' + s.StudentID + ' ' + s.Name + '.jpg' }, 'Student Photos');
+  }
+  if (!url && !(ex && ex.PhotoURL) && needPhoto_()) throw new Error('Please take a photo of ' + s.Name + ' before saving');
+  const o = { EntryID: ex ? ex.EntryID : uid_(), SessionID: sess.SessionID, Date: sess.Date, Batch: sess.Batch, StudentID: s.StudentID,
+    Teacher: sess.Teacher, CourseID: s.CourseID, LevelNo: s.CurrentLevel, Day: a.Day || '', Topic: topic, Rating: a.Rating,
+    Notes: String(a.Notes || '').trim(), PhotoURL: url || (ex && ex.PhotoURL) || '', Timestamp: now_() };
+  if (ex) { Object.assign(ex, o); updateObj_('Progress', ex); } else appendObjs_('Progress', [o]);
+  if (a.Task && a.Task.Type && String(a.Task.Topic || '').trim()) {
+    assignTask_({ StudentIDs: [s.StudentID], Type: a.Task.Type, Topic: a.Task.Topic, AssignedDate: sess.Date,
+      DueDate: a.Task.DueDate || addDays_(sess.Date, 7), SessionID: sess.SessionID }, { username: sess.Teacher, role: 'admin' });
+  }
+  return sessionDetail_(a, u);
+}
+
+function completeSession_(a, u) {
+  const sess = getSession_(a.SessionID, u, true);
+  const d = sessionDetail_(a, u);
+  if (!d.students.length) throw new Error('No students marked present in this class yet');
+  const left = d.students.filter(function (s) { return !s.done; });
+  if (left.length) throw new Error('Progress is not completed for ' + left.length + ' student(s): ' + left.map(function (s) { return s.Name; }).join(', '));
+  sess.Status = 'Completed'; sess.CompletedAt = now_(); updateObj_('Sessions', sess);
+  return sessionDetail_(a, u);
+}
+
+/* ======================= PROJECTS & PPTs ======================= */
+
+function assignTask_(a, u) {
+  if (['Project', 'PPT'].indexOf(a.Type) < 0) throw new Error('Choose Project or PPT');
+  if (!String(a.Topic || '').trim()) throw new Error('Write the topic');
+  if (!isDate_(a.AssignedDate) || !isDate_(a.DueDate)) throw new Error('Choose given date and due date');
+  if (a.DueDate < a.AssignedDate) throw new Error('Due date cannot be before the given date');
+  const ids = a.StudentIDs || [];
+  if (!ids.length) throw new Error('Choose at least one student');
+  let teacher = u.username;
+  if (a.SessionID) teacher = getSession_(a.SessionID, u, true).Teacher;
+  const studs = readTable_('Students');
+  const add = ids.map(function (id) {
+    const s = studs.find(function (x) { return x.StudentID === id; });
+    if (!s) throw new Error('Student ' + id + ' not found');
+    return { TaskID: uid_(), StudentID: id, CourseID: s.CourseID, LevelNo: s.CurrentLevel, Type: a.Type, Topic: String(a.Topic).trim(),
+      AssignedDate: a.AssignedDate, DueDate: a.DueDate, Status: 'Assigned', Reassigned: 'No', Teacher: teacher, SessionID: a.SessionID || '' };
+  });
+  appendObjs_('Tasks', add);
+  return { count: add.length };
+}
+
+function updateTask_(a, u) {
+  const t = readTable_('Tasks').find(function (x) { return x.TaskID === a.TaskID; });
+  if (!t) throw new Error('Task not found');
+  const today = today_();
+  if (a.Remarks) t.Remarks = a.Remarks;
+  if (a.op === 'complete') {
+    if (t.Status === 'Completed') throw new Error('Already completed');
+    const s = readTable_('Students').find(function (x) { return x.StudentID === t.StudentID; }) || {};
+    if (a.photo && a.photo.data) {
+      t.PhotoURL = saveFile_({ data: a.photo.data, mime: a.photo.mime || 'image/jpeg',
+        name: today + ' ' + t.StudentID + ' ' + (s.Name || '') + ' ' + t.Type + ' - ' + t.Topic + '.jpg' }, 'Submissions');
+    }
+    if (!t.PhotoURL && needPhoto_()) throw new Error('Take a photo of the submitted ' + t.Type + ' first');
+    t.Status = 'Completed'; t.CompletedDate = isDate_(a.CompletedDate) ? a.CompletedDate : today;
+    updateObj_('Tasks', t);
+    if (t.Type === 'Project' && a.autoPPT) {
+      appendObjs_('Tasks', [{ TaskID: uid_(), StudentID: t.StudentID, CourseID: t.CourseID, LevelNo: t.LevelNo, Type: 'PPT', Topic: t.Topic,
+        AssignedDate: t.CompletedDate, DueDate: addDays_(t.CompletedDate, 7), Status: 'Assigned', Reassigned: 'No',
+        Teacher: u.username, SessionID: a.SessionID || '', FromTaskID: t.TaskID }]);
+      return { message: 'Project completed. Same topic given as PPT, due ' + addDays_(t.CompletedDate, 7) };
+    }
+    return { message: t.Type + ' marked completed' };
+  }
+  if (a.op === 'reassign') {
+    if (t.Status === 'Completed') throw new Error('Already completed');
+    if (t.Reassigned === 'Yes') throw new Error('This work was already reassigned once. Mark it as Missed instead.');
+    t.Status = 'Reassigned'; t.Reassigned = 'Yes'; t.DueDate = isDate_(a.NewDue) ? a.NewDue : addDays_(today, 7);
+    updateObj_('Tasks', t);
+    return { message: 'Reassigned, new due date ' + t.DueDate + ' (shows as a warning in progress)' };
+  }
+  if (a.op === 'missed') { t.Status = 'Missed'; updateObj_('Tasks', t); return { message: 'Marked as missed' }; }
+  if (a.op === 'delete') {
+    if (u.role !== 'admin') throw new Error('Only admin can delete');
+    deleteRows_('Tasks', [t]);
+    return { message: 'Deleted' };
+  }
+  throw new Error('Unknown operation');
+}
+
+/* ======================= MAJOR TEST ======================= */
+
+function testDue_() {
+  const c = ctx_();
+  return c.students.filter(function (s) { return s.Status === 'Active'; })
+    .map(function (s) { return summarize_(s, c); })
+    .filter(function (s) { return s.TestResult !== 'Pass' && (s.Overdue || (s.DaysLeft !== null && s.DaysLeft <= 21)); })
+    .sort(function (x, y) { return x.DaysLeft - y.DaysLeft; });
+}
+
+function recordTest_(a) {
+  const s = readTable_('Students').find(function (x) { return x.StudentID === a.StudentID; });
+  if (!s) throw new Error('Student not found');
+  if (!isDate_(a.TestDate)) throw new Error('Choose the test date');
+  if (['Pass', 'Fail'].indexOf(a.Result) < 0) throw new Error('Choose Pass or Fail');
+  const find = function () {
+    return readTable_('LevelHistory').filter(function (h) { return h.StudentID === s.StudentID && h.CourseID === s.CourseID && String(h.LevelNo) === String(s.CurrentLevel); }).pop();
+  };
+  let h = find();
+  if (!h) { appendObjs_('LevelHistory', [newHistory_(s.StudentID, s.CourseID, s.CurrentLevel, s.LevelStartDate || a.TestDate)]); h = find(); }
+  Object.assign(h, { TestDate: a.TestDate, TestScore: a.TestScore || '', Result: a.Result, Remarks: a.Remarks || '',
+    CompletedDate: a.Result === 'Pass' ? a.TestDate : '' });
+  updateObj_('LevelHistory', h);
+  const curName = (levelRow_(s.CourseID, s.CurrentLevel) || {}).Name || ('Level ' + s.CurrentLevel);
+  if (a.Result !== 'Pass') return { message: 'Marked as Fail. ' + s.Name + ' stays in ' + curName + '. Record a re-test when ready.' };
+  if (Number(s.CurrentLevel) < Number(s.ToLevel)) {
+    const nl = Number(s.CurrentLevel) + 1, start = isDate_(a.NextStartDate) ? a.NextStartDate : addDays_(a.TestDate, 7);
+    if (!levelRow_(s.CourseID, nl)) throw new Error('Level ' + nl + ' does not exist in this course. Add it under Courses first.');
+    s.CurrentLevel = nl; s.LevelStartDate = start; updateObj_('Students', s);
+    appendObjs_('LevelHistory', [newHistory_(s.StudentID, s.CourseID, nl, start)]);
+    return { message: 'Passed! Promoted to ' + levelRow_(s.CourseID, nl).Name + ' starting ' + start };
+  }
+  s.Status = 'Completed'; s.StatusDate = today_(); updateObj_('Students', s);
+  return { message: 'Passed! Course completed (' + curName + ' was the last level in the plan). To upgrade, raise "To level" in the student profile.' };
+}
+
+/* ======================= REPORTS ======================= */
+
+function attendanceReport_(a) {
+  if (!isDate_(a.From) || !isDate_(a.To)) throw new Error('Choose From and To dates');
+  const c = ctx_(), f = String(a.Batch || '');
+  const match = function (b) { return !f || (f.slice(-1) === '*' ? b.indexOf(f.slice(0, -1)) === 0 : b === f); };
+  const studs = {}; c.students.forEach(function (s) { studs[s.StudentID] = s; });
+  const lname = function (s) { const l = c.levelMap[s.CourseID + '|' + s.CurrentLevel]; return l ? l.Name : ''; };
+  const rows = c.att.filter(function (x) { return x.Date >= a.From && x.Date <= a.To && match(x.Batch); }).map(function (x) {
+    const s = studs[x.StudentID] || {};
+    return { Date: x.Date, Batch: x.Batch, StudentID: x.StudentID, Name: s.Name || '?', Course: (c.courseMap[s.CourseID] || {}).Name || '',
+      Level: lname(s), Trainer: c.names[x.Teacher] || x.Teacher };
+  }).sort(function (x, y) { return (x.Date + x.Batch + x.Name).localeCompare(y.Date + y.Batch + y.Name); });
+  const cls = {};
+  rows.forEach(function (r) {
+    const k = r.Date + '|' + r.Batch;
+    const o = cls[k] = cls[k] || { Date: r.Date, Batch: r.Batch, Count: 0, Trainers: {}, Names: [] };
+    o.Count++; o.Trainers[r.Trainer] = (o.Trainers[r.Trainer] || 0) + 1; o.Names.push(r.Name + ' (' + r.StudentID + ')');
+  });
+  const byBatch = {};
+  rows.forEach(function (r) {
+    const o = byBatch[r.Batch] = byBatch[r.Batch] || { Batch: r.Batch, Days: {}, Total: 0, Students: {} };
+    o.Days[r.Date] = 1; o.Total++; o.Students[r.StudentID] = 1;
+  });
+  // Weekend view: who came and who did not come at all that weekend
+  const active = c.students.filter(function (s) { return s.Status === 'Active'; });
+  const wks = {}; c.att.forEach(function (x) { if (x.Date >= a.From && x.Date <= a.To) { (wks[wk_(x.Date)] = wks[wk_(x.Date)] || {})[x.StudentID] = 1; } });
+  const weekends = Object.keys(wks).sort().map(function (w) {
+    const notCame = active.filter(function (s) { return !wks[w][s.StudentID] && (s.JoinDate || '') <= addDays_(w, 1); });
+    return { Weekend: w, Came: Object.keys(wks[w]).length, NotCame: notCame.length,
+      NotCameNames: notCame.map(function (s) { return s.Name + ' (' + s.StudentID + ')'; }) };
+  });
+  const uniq = {}; rows.forEach(function (r) { uniq[r.StudentID] = 1; });
+  return {
+    rows: rows,
+    classes: Object.keys(cls).sort().map(function (k) {
+      const o = cls[k];
+      return { Date: o.Date, Batch: o.Batch, Count: o.Count, Names: o.Names,
+        Trainers: Object.keys(o.Trainers).map(function (t) { return t + ' (' + o.Trainers[t] + ')'; }).join(', ') };
+    }),
+    byBatch: Object.keys(byBatch).map(function (k) {
+      const o = byBatch[k], n = Object.keys(o.Days).length;
+      return { Batch: k, Classes: n, Attendance: o.Total, UniqueStudents: Object.keys(o.Students).length, AvgPerClass: n ? Math.round(o.Total / n * 10) / 10 : 0 };
+    }),
+    weekends: weekends,
+    totals: { Attendance: rows.length, UniqueStudents: Object.keys(uniq).length, Active: active.length },
+  };
+}
+
+/** Trainer performance for a period: classes, students taught, updates, projects and PPTs. */
+function trainerReport_(a) {
+  if (!isDate_(a.From) || !isDate_(a.To)) throw new Error('Choose From and To dates');
+  const c = ctx_(), inR = function (d) { return d >= a.From && d <= a.To; };
+  const sess = c.sessions.filter(function (s) { return inR(s.Date); }).map(function (s) { return sessionInfo_(s, c); });
+  const people = {};
+  c.users.filter(function (x) { return x.Role === 'teacher'; }).forEach(function (t) { people[t.Username] = 1; });
+  sess.forEach(function (s) { people[s.Teacher] = 1; });
+  const ranking = Object.keys(people).map(function (t) {
+    const my = sess.filter(function (s) { return s.Teacher === t; });
+    const att = c.att.filter(function (x) { return x.Teacher === t && inR(x.Date); });
+    const uniq = {}; att.forEach(function (x) { uniq[x.StudentID] = 1; });
+    const ent = c.prog.filter(function (e) { return e.Teacher === t && inR(e.Date); });
+    const tk = c.tasks.filter(function (x) { return x.Teacher === t && inR(x.AssignedDate); });
+    const of = function (type, st) { return tk.filter(function (x) { return x.Type === type && (!st || st.indexOf(x.Status) >= 0); }).length; };
+    const pptA = of('PPT'), pptC = of('PPT', ['Completed']), projA = of('Project'), projC = of('Project', ['Completed']);
+    return { Username: t, Trainer: c.names[t] || t, Classes: my.length, ClassesCompleted: my.filter(function (s) { return s.Status === 'Completed'; }).length,
+      StudentsTaught: att.length, DifferentStudents: Object.keys(uniq).length, Updates: ent.length,
+      WithPhoto: ent.filter(function (e) { return e.PhotoURL; }).length, PendingUpdates: my.reduce(function (n, s) { return n + s.pending; }, 0),
+      ProjectsGiven: projA, ProjectsCompleted: projC, ProjectsNotCompleted: projA - projC,
+      PPTsGiven: pptA, PPTsCompleted: pptC, PPTsNotCompleted: pptA - pptC,
+      Reassigned: tk.filter(function (x) { return x.Reassigned === 'Yes'; }).length, Missed: of('Project', ['Missed']) + of('PPT', ['Missed']),
+      PPTCompletionPct: pptA ? Math.round(pptC * 100 / pptA) : 0 };
+  }).sort(function (x, y) { return y.PPTsGiven - x.PPTsGiven || y.PPTsCompleted - x.PPTsCompleted || y.StudentsTaught - x.StudentsTaught; });
+  const daily = sess.map(function (s) {
+    return { Date: s.Date, Batch: s.Batch, Trainer: s.TeacherName, Students: s.students, Updated: s.updated, Pending: s.pending, Status: s.Status };
+  }).sort(function (x, y) { return (y.Date + y.Batch).localeCompare(x.Date + x.Batch); });
+  return { ranking: ranking, daily: daily };
+}
+
+/* ======================= COMMENTS ======================= */
+
+function addComment_(a, u) {
+  const text = String(a.Text || '').trim();
+  if (!text) throw new Error('Write a comment');
+  if (text.length > 1000) throw new Error('Comment is too long (max 1000 letters)');
+  const e = readTable_('Progress').find(function (x) { return x.EntryID === a.EntryID; });
+  if (!e) throw new Error('Update not found');
+  if ((u.role === 'parent' || u.role === 'student') && e.StudentID !== u.studentId) throw new Error('Not allowed');
+  appendObjs_('Comments', [{ CommentID: uid_(), EntryID: e.EntryID, StudentID: e.StudentID, ByUser: u.username, ByRole: u.role,
+    ByName: u.name, Text: text, Timestamp: now_() }]);
+  return { ok: true };
+}
+
+/* ======================= FEES, PAYMENTS, KITS & COMPONENTS ======================= */
+
+function saveFeePlan_(a, u) {
+  const s = readTable_('Students').find(function (x) { return x.StudentID === a.StudentID; });
+  if (!s) throw new Error('Student not found');
+  const total = money_(a.Total), adm = money_(a.AdmissionFee);
+  if (!(total > 0)) throw new Error('Enter the total fee amount');
+  if (adm < 0 || adm > total) throw new Error('Admission fee must be between 0 and the total fee');
+  const type = a.PlanType === 'Installment' ? 'Installment' : 'Full';
+  const n = type === 'Installment' ? Math.round(num_(a.Installments, 1)) : 1;
+  if (n < 1 || n > 12) throw new Error('Installments must be between 1 and 12');
+  const o = { StudentID: s.StudentID, PlanType: type, Total: total, AdmissionFee: adm, Installments: n, Notes: a.Notes || '',
+    UpdatedBy: u.username, UpdatedAt: now_() };
+  const ex = readTable_('FeePlans').find(function (x) { return x.StudentID === s.StudentID; });
+  if (ex) { Object.assign(ex, o); updateObj_('FeePlans', ex); } else appendObjs_('FeePlans', [o]);
+  return { ok: true };
+}
+
+/** Builds the fee schedule (admission fee + installments) and applies the payments made so far, oldest first. */
+function feeSchedule_(plan, s, pays, today) {
+  const paidFee = pays.filter(function (p) { return p.Towards === 'Fee'; }).reduce(function (n, p) { return n + money_(p.Amount); }, 0);
+  if (!plan) return { hasPlan: false, items: [], total: 0, paid: paidFee, pending: 0, overdue: 0, next: null, state: 'No fee plan' };
+  const total = money_(plan.Total), adm = money_(plan.AdmissionFee), n = plan.PlanType === 'Installment' ? Math.max(1, num_(plan.Installments, 1)) : 1;
+  const join = isDate_(s.JoinDate) ? s.JoinDate : '';
+  const items = [];
+  if (adm > 0) items.push({ Label: 'Admission fee', Due: s.AdmissionDate || join, Amount: adm });
+  if (plan.PlanType === 'Installment') {
+    const per = Math.floor(total / n), amts = [];
+    for (let i = 0; i < n; i++) amts.push(i === n - 1 ? total - per * (n - 1) : per);
+    let take = adm;                                    // admission fee is deducted from the first installment(s)
+    for (let i = 0; i < n && take > 0; i++) { const d = Math.min(take, amts[i]); amts[i] -= d; take -= d; }
+    amts.forEach(function (amt, i) {
+      if (amt > 0) items.push({ Label: 'Installment ' + (i + 1) + ' of ' + n, Due: join ? addMonths_(join, i) : '', Amount: amt });
+    });
+  } else if (total - adm > 0) items.push({ Label: 'Balance (full payment)', Due: join, Amount: total - adm });
+  let rem = paidFee, overdue = 0, next = null;
+  items.forEach(function (it) {
+    it.Paid = Math.min(rem, it.Amount); rem -= it.Paid; it.Pending = it.Amount - it.Paid;
+    if (!it.Pending) it.Status = 'Paid';
+    else if (!it.Due) it.Status = 'On joining';
+    else if (it.Due < today) { it.Status = 'Overdue'; overdue += it.Pending; }
+    else if (it.Due <= addDays_(today, 7)) it.Status = 'Due soon';
+    else it.Status = it.Paid ? 'Part paid' : 'Upcoming';
+    if (it.Pending && !next) next = { Label: it.Label, Due: it.Due, Amount: it.Pending };
+  });
+  const pending = Math.max(0, total - paidFee);
+  return { hasPlan: true, PlanType: plan.PlanType, Installments: n, AdmissionFee: adm, items: items, total: total, paid: paidFee,
+    pending: pending, extra: Math.max(0, paidFee - total), overdue: overdue, next: next,
+    state: !pending ? 'Fully paid' : overdue ? 'Overdue' : next && next.Due && next.Due <= addDays_(today, 7) ? 'Due soon' : 'On track' };
+}
+function purchaseList_(purchases, pays) {
+  return purchases.map(function (p) {
+    const paid = pays.filter(function (x) { return x.PurchaseID === p.PurchaseID; }).reduce(function (n, x) { return n + money_(x.Amount); }, 0);
+    const amt = money_(p.Amount);
+    const due = p.DueDate || p.Date, pend = Math.max(0, amt - paid);
+    return Object.assign(clean_(p), { Amount: amt, Paid: paid, Pending: pend, Due: due, Overdue: pend > 0 && !!due && due < today_(),
+      PayStatus: paid >= amt ? 'Paid' : paid > 0 ? 'Part paid' : 'Not paid' });
+  });
+}
+function feeCtx_() {
+  const c = { today: today_(), plans: {}, pays: groupBy_(readTable_('Payments'), 'StudentID'), purch: groupBy_(readTable_('Purchases'), 'StudentID'),
+    names: {}, rem: {} };
+  readTable_('FeePlans').forEach(function (p) { c.plans[p.StudentID] = p; });
+  readTable_('Users').forEach(function (u) { c.names[u.Username] = u.Name || u.Username; });
+  readTable_('Reminders').forEach(function (r) { if (!c.rem[r.StudentID] || c.rem[r.StudentID] < r.Timestamp) c.rem[r.StudentID] = r.Timestamp; });
+  c.courses = {}; readTable_('Courses').forEach(function (x) { c.courses[x.CourseID] = x.Name; });
+  c.levels = {}; readTable_('Levels').forEach(function (l) { c.levels[l.CourseID + '|' + l.LevelNo] = l.Name; });
+  return c;
+}
+function modeOf_(s) { return s && s.Mode === 'Online' ? 'Online' : 'Offline'; }
+function feeRow_(s, c) {
+  const pays = c.pays[s.StudentID] || [];
+  const f = feeSchedule_(c.plans[s.StudentID], s, pays, c.today);
+  const pl = purchaseList_(c.purch[s.StudentID] || [], pays);
+  return { StudentID: s.StudentID, Name: s.Name, Status: s.Status, StudentMode: modeOf_(s), Course: c.courses[s.CourseID] || '', Level: c.levels[s.CourseID + '|' + s.CurrentLevel] || '',
+    ParentName: s.ParentName, Phone1: s.ParentPhone1, Phone2: s.ParentPhone2, ClosedBy: s.ClosedBy, ClosedByName: c.names[s.ClosedBy] || s.ClosedBy || '',
+    Source: s.Source, AdmissionDate: s.AdmissionDate, JoinDate: s.JoinDate, PlanType: f.PlanType || '', Total: f.total, Paid: f.paid,
+    Pending: f.pending, Overdue: f.overdue, Next: f.next, State: f.state,
+    ItemsPending: pl.reduce(function (n, p) { return n + p.Pending; }, 0), ItemsNotGiven: pl.filter(function (p) { return p.Provided !== 'Yes'; }).length,
+    LastReminder: c.rem[s.StudentID] || '' };
+}
+function feeOverview_() {
+  const c = feeCtx_();
+  return readTable_('Students').slice().sort(byName_).map(function (s) { return feeRow_(s, c); });
+}
+function feeDetail_(a, u) {
+  const id = u.role === 'parent' ? u.studentId : a.StudentID;
+  const s = readTable_('Students').find(function (x) { return x.StudentID === id; });
+  if (!s) throw new Error('Student not found');
+  const c = feeCtx_(), pays = c.pays[id] || [];
+  const out = {
+    student: Object.assign(clean_(s), { CourseName: c.courses[s.CourseID] || '', LevelName: c.levels[s.CourseID + '|' + s.CurrentLevel] || '',
+      FromName: c.levels[s.CourseID + '|' + s.FromLevel] || '', ToName: c.levels[s.CourseID + '|' + s.ToLevel] || '',
+      ClosedByName: c.names[s.ClosedBy] || s.ClosedBy || '' }),
+    fees: feeSchedule_(c.plans[id], s, pays, c.today),
+    plan: c.plans[id] ? clean_(c.plans[id]) : null,
+    payments: pays.map(function (p) { return Object.assign(clean_(p), { ReceivedByName: p.EnteredBy || c.names[p.ReceivedBy] || p.ReceivedBy }); })
+      .sort(function (x, y) { return (y.Date + y.Timestamp).localeCompare(x.Date + x.Timestamp); }),
+    purchases: purchaseList_(c.purch[id] || [], pays),
+    today: c.today,
+  };
+  const ref = findStudent_(s.ReferredBy);
+  out.student.ReferredByName = ref ? ref.Name + ' (' + ref.StudentID + ')' : '';
+  const billNos = {}; (c.purch[id] || []).forEach(function (p) { if (p.BillNo) billNos[p.BillNo] = 1; });
+  out.bills = Object.keys(billNos).sort().reverse().map(bill_);
+  out.referrals = readTable_('Students').filter(function (x) { return x.ReferredBy === id; }).map(function (x) { return { StudentID: x.StudentID, Name: x.Name, AdmissionDate: x.AdmissionDate }; });
+  if (u.role !== 'parent') {
+    out.reminders = readTable_('Reminders').filter(function (r) { return r.StudentID === id; }).map(function (r) {
+      return Object.assign(clean_(r), { SentByName: c.names[r.SentBy] || r.SentBy });
+    }).sort(function (x, y) { return x.Timestamp < y.Timestamp ? 1 : -1; });
+  } else {
+    delete out.student.Notes;
+  }
+  return out;
+}
+function nextReceipt_() {
+  let max = 0;
+  readTable_('Payments').forEach(function (p) { const n = parseInt(String(p.ReceiptNo).replace(/\D/g, ''), 10); if (n > max) max = n; });
+  return 'RC' + String(max + 1).padStart(5, '0');
+}
+function addPayment_(a, u) {
+  const s = readTable_('Students').find(function (x) { return x.StudentID === a.StudentID; });
+  if (!s) throw new Error('Student not found');
+  const amt = money_(a.Amount);
+  if (!(amt > 0)) throw new Error('Enter the amount received');
+  const date = toIsoDate_(a.Date) || today_();
+  if (date > today_()) throw new Error('Payment date cannot be in the future');
+  const modes = list_(settings_().PaymentModes);
+  const mode = modes.find(function (m) { return key_(m) === key_(a.Mode); }) || modes[0] || 'Cash';
+  let towards = a.Towards === 'Purchase' ? 'Purchase' : 'Fee', pid = '';
+  if (towards === 'Purchase') {
+    const p = readTable_('Purchases').find(function (x) { return x.PurchaseID === a.PurchaseID && x.StudentID === s.StudentID; });
+    if (!p) throw new Error('Kit / component not found');
+    pid = p.PurchaseID;
+  }
+  const o = { PayID: uid_(), ReceiptNo: nextReceipt_(), StudentID: s.StudentID, Date: date, Amount: amt, Mode: mode, Towards: towards,
+    PurchaseID: pid, Reference: a.Reference || '', ReceivedBy: u.username, Note: a.Note || '', Timestamp: now_(),
+    BillNo: a.BillNo || '', EnteredBy: a.EnteredBy || u.name || u.username };
+  appendObjs_('Payments', [o]);
+  const c = feeCtx_(), pays = c.pays[s.StudentID] || [];
+  const f = feeSchedule_(c.plans[s.StudentID], s, pays, c.today);
+  const pl = purchaseList_(c.purch[s.StudentID] || [], pays);
+  const item = pid ? pl.find(function (p) { return p.PurchaseID === pid; }) : null;
+  return { payment: Object.assign(o, { StudentName: s.Name, ParentName: s.ParentName, Phone1: s.ParentPhone1, Phone2: s.ParentPhone2,
+    ReceivedByName: u.name, For: item ? item.Item : (a.Note || 'Course fee'), PendingAfter: item ? item.Pending : f.pending }) };
+}
+function deletePayment_(a) {
+  const p = readTable_('Payments').find(function (x) { return x.PayID === a.PayID; });
+  if (!p) throw new Error('Payment not found');
+  deleteRows_('Payments', [p]);
+  return { ok: true };
+}
+function savePurchase_(a, u) {
+  const s = readTable_('Students').find(function (x) { return x.StudentID === a.StudentID; });
+  if (!s) throw new Error('Student not found');
+  const item = String(a.Item || '').trim();
+  if (!item) throw new Error('Write the kit / component name');
+  const amt = money_(a.Amount);
+  if (amt < 0) throw new Error('Amount cannot be negative');
+  const rows = readTable_('Purchases');
+  let p = a.PurchaseID ? rows.find(function (x) { return x.PurchaseID === a.PurchaseID; }) : null;
+  const provided = a.Provided === 'Yes' || a.Provided === true ? 'Yes' : 'No';
+  const o = { StudentID: s.StudentID, Type: ['Kit', 'Component', 'Product'].indexOf(a.Type) >= 0 ? a.Type : 'Kit', Item: item, Amount: amt, Provided: provided, DueDate: toIsoDate_(a.DueDate) || (p && p.DueDate) || '',
+    ProvidedDate: provided === 'Yes' ? (toIsoDate_(a.ProvidedDate) || (p && p.ProvidedDate) || today_()) : '', Note: a.Note || '' };
+  if (p) { Object.assign(p, o); updateObj_('Purchases', p); }
+  else { p = Object.assign({ PurchaseID: uid_(), Date: today_(), AddedBy: u.username, EnteredBy: u.name || u.username }, o); appendObjs_('Purchases', [p]); }
+  let payment = null;
+  if (money_(a.Collect) > 0) payment = addPayment_({ StudentID: s.StudentID, Amount: a.Collect, Mode: a.Mode, Towards: 'Purchase', PurchaseID: p.PurchaseID, Note: item }, u).payment;
+  return { PurchaseID: p.PurchaseID, payment: payment };
+}
+function setJoinDate_(a) {
+  const s = readTable_('Students').find(function (x) { return x.StudentID === a.StudentID; });
+  if (!s) throw new Error('Student not found');
+  const d = toIsoDate_(a.Date);
+  if (!d) throw new Error('Choose the joining date');
+  s.JoinDate = d;
+  if (!isDate_(s.LevelStartDate)) { s.LevelStartDate = d; fixHistoryStart_(s); }
+  updateObj_('Students', s);
+  return { ok: true };
+}
+function logReminder_(a, u) {
+  if (!readTable_('Students').some(function (x) { return x.StudentID === a.StudentID; })) throw new Error('Student not found');
+  appendObjs_('Reminders', [{ ReminderID: uid_(), StudentID: a.StudentID, Type: a.Type || 'Message', Channel: a.Channel || 'WhatsApp',
+    Phone: a.Phone || '', Message: String(a.Message || '').slice(0, 1000), SentBy: u.username, Timestamp: now_() }]);
+  return { ok: true };
+}
+
+/** Money received in a period: by mode, by person, by type, by day. */
+function collectionReport_(a) {
+  if (!isDate_(a.From) || !isDate_(a.To)) throw new Error('Choose From and To dates');
+  const c = feeCtx_(), studs = {}, purch = {};
+  readTable_('Students').forEach(function (s) { studs[s.StudentID] = s; });
+  readTable_('Purchases').forEach(function (p) { purch[p.PurchaseID] = p; });
+  const rows = readTable_('Payments').filter(function (p) { return p.Date >= a.From && p.Date <= a.To && (!a.StudentMode || modeOf_(studs[p.StudentID]) === a.StudentMode); }).map(function (p) {
+    const s = studs[p.StudentID] || {}, it = purch[p.PurchaseID];
+    return { Date: p.Date, ReceiptNo: p.ReceiptNo, StudentID: p.StudentID, Name: s.Name || '?', Amount: money_(p.Amount), Mode: p.Mode, StudentMode: modeOf_(s), Month: p.Date.slice(0, 7), Year: p.Date.slice(0, 4),
+      Type: p.Towards === 'Purchase' ? (it ? it.Type : 'Kit') : 'Course fee', For: p.Towards === 'Purchase' ? (it ? it.Item : '') : (p.Note || 'Course fee'),
+      ReceivedBy: p.EnteredBy || c.names[p.ReceivedBy] || p.ReceivedBy, Reference: p.Reference, PayID: p.PayID, BillNo: p.BillNo };
+  }).sort(function (x, y) { return (y.Date + y.ReceiptNo).localeCompare(x.Date + x.ReceiptNo); });
+  const sumBy = function (k) {
+    const m = {}; rows.forEach(function (r) { m[r[k]] = (m[r[k]] || 0) + r.Amount; });
+    return Object.keys(m).map(function (x) { return { Name: x, Amount: m[x], Count: rows.filter(function (r) { return r[k] === x; }).length }; })
+      .sort(function (p, q) { return q.Amount - p.Amount; });
+  };
+  return { rows: rows, total: rows.reduce(function (n, r) { return n + r.Amount; }, 0), byMode: sumBy('Mode'), byPerson: sumBy('ReceivedBy'),
+    byType: sumBy('Type'), byDay: sumBy('Date').sort(function (p, q) { return p.Name < q.Name ? 1 : -1; }), byStudentMode: sumBy('StudentMode'),
+    byMonth: sumBy('Month').sort(function (p, q) { return p.Name < q.Name ? 1 : -1; }), byYear: sumBy('Year').sort(function (p, q) { return p.Name < q.Name ? 1 : -1; }),
+    modeType: ['Offline', 'Online'].map(function (m) { const t = {}; rows.forEach(function (r) { if (r.StudentMode === m) t[r.Type] = (t[r.Type] || 0) + r.Amount; });
+      return { Mode: m, Total: rows.filter(function (r) { return r.StudentMode === m; }).reduce(function (n, r) { return n + r.Amount; }, 0), Types: t }; }) };
+}
+
+/** How students joined: by source, by referring student, by the person who closed the admission, by course. */
+function marketingReport_(a) {
+  const c = feeCtx_();
+  const all = readTable_('Students');
+  const inR = function (s) { const d = s.AdmissionDate || s.JoinDate || ''; return (!a.From || d >= a.From) && (!a.To || d <= a.To); };
+  const list = all.filter(inR).filter(function (s) { return !a.StudentMode || modeOf_(s) === a.StudentMode; });
+  const count = function (keyFn) {
+    const m = {}; list.forEach(function (s) { const k = keyFn(s) || 'Not recorded'; (m[k] = m[k] || []).push(s); }); return m;
+  };
+  const feeOf = function (s) { const p = c.plans[s.StudentID]; return p ? money_(p.Total) : 0; };
+  const paidOf = function (s) { return (c.pays[s.StudentID] || []).reduce(function (n, p) { return n + money_(p.Amount); }, 0); };
+  const src = count(function (s) { return s.Source; });
+  const bySource = Object.keys(src).map(function (k) { return { Source: k, Students: src[k].length, Active: src[k].filter(function (s) { return s.Status === 'Active'; }).length,
+    FeeValue: src[k].reduce(function (n, s) { return n + feeOf(s); }, 0) }; }).sort(function (x, y) { return y.Students - x.Students; });
+  const byName = {}; all.forEach(function (s) { byName[s.StudentID] = s; });
+  const refs = {}; list.forEach(function (s) { if (s.ReferredBy) (refs[s.ReferredBy] = refs[s.ReferredBy] || []).push(s); });
+  const referrals = Object.keys(refs).map(function (k) { const r = byName[k] || {}; return { StudentID: k, Name: r.Name || k, Count: refs[k].length,
+    Referred: refs[k].map(function (s) { return s.Name + ' (' + s.StudentID + ')'; }) }; }).sort(function (x, y) { return y.Count - x.Count; });
+  const cl = count(function (s) { return s.ClosedBy; });
+  const byCloser = Object.keys(cl).map(function (k) { return { Person: c.names[k] || k, Admissions: cl[k].length,
+    FeeValue: cl[k].reduce(function (n, s) { return n + feeOf(s); }, 0), Collected: cl[k].reduce(function (n, s) { return n + paidOf(s); }, 0),
+    Discontinued: cl[k].filter(function (s) { return s.Status === 'Discontinued'; }).length }; }).sort(function (x, y) { return y.Admissions - x.Admissions; });
+  const co = count(function (s) { return c.courses[s.CourseID]; });
+  const byCourse = Object.keys(co).map(function (k) { return { Course: k, Students: co[k].length }; });
+  const months = count(function (s) { return String(s.AdmissionDate || s.JoinDate || '').slice(0, 7); });
+  const byMonth = Object.keys(months).sort().map(function (k) { return { Month: k, Admissions: months[k].length }; });
+  const yrs = count(function (s) { return String(s.AdmissionDate || s.JoinDate || '').slice(0, 4); });
+  const byYear = Object.keys(yrs).sort().map(function (k) { return { Year: k, Admissions: yrs[k].length }; });
+  const byMode = ['Offline', 'Online'].map(function (m) {
+    const l = list.filter(function (s) { return modeOf_(s) === m; });
+    return { Mode: m, Students: l.length, Active: l.filter(function (s) { return s.Status === 'Active'; }).length,
+      Discontinued: l.filter(function (s) { return s.Status === 'Discontinued'; }).length, Completed: l.filter(function (s) { return s.Status === 'Completed'; }).length,
+      FeeValue: l.reduce(function (n, s) { return n + feeOf(s); }, 0), Collected: l.reduce(function (n, s) { return n + paidOf(s); }, 0) };
+  });
+  return { total: list.length, allStudents: all.length, bySource: bySource, referrals: referrals, byCloser: byCloser, byCourse: byCourse, byMonth: byMonth, byYear: byYear, byMode: byMode,
+    discontinued: list.filter(function (s) { return s.Status === 'Discontinued'; }).length };
+}
+
+
+/* ======================= PROTECTED STUDY MATERIALS ======================= */
+
+/** Removes the direct links of study materials, so only the admin can open / download the original files. */
+function hideLinks_(courses) {
+  return courses.map(function (c) {
+    return Object.assign({}, c, { levels: c.levels.map(function (l) {
+      return Object.assign({}, l, { days: l.days.map(function (d) {
+        const x = Object.assign({}, d); x.HasMaterial = !!d.MaterialURL; delete x.MaterialURL; return x;
+      }) });
+    }) });
+  });
+}
+/** Makes all uploaded study materials private (only the owner can open the Drive link). Runs inside setup. */
+function lockMaterials_() {
+  readTable_('Curriculum').forEach(function (m) {
+    const id = fileId_(m.MaterialURL);
+    if (!id) return;
+    try { DriveApp.getFileById(id).setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.NONE); } catch (e) { /* not our file */ }
+  });
+}
+/** Sends one study material to the secure in-app viewer (never a download link). PDF, images and Google Slides/Docs only. */
+function getMaterial_(a, u) {
+  const m = readTable_('Curriculum').find(function (x) { return x.LevelID === a.LevelID && Number(x.Day) === Number(a.Day); });
+  if (!m || !m.MaterialURL) throw new Error('No material uploaded for this day');
+  const lv = readTable_('Levels').find(function (l) { return l.LevelID === m.LevelID; }) || {};
+  if (u.role === 'teacher') {
+    const me = readTable_('Users').find(function (x) { return x.Username === u.username; }) || {};
+    const allowed = list_(me.Courses);
+    if (allowed.length && allowed.indexOf(lv.CourseID) < 0) throw new Error('You do not have access to this course');
+  }
+  if (u.role === 'onlinetrainer') {
+    const mineC = readTable_('OnlineBatches').filter(function (b) { return b.Trainer === u.username; }).map(function (b) { return b.CourseID; });
+    if (mineC.indexOf(lv.CourseID) < 0) throw new Error('You do not have access to this course');
+  }
+  if (u.role === 'parent' || u.role === 'student') {
+    const s = readTable_('Students').find(function (x) { return x.StudentID === u.studentId; }) || {};
+    if (s.CourseID !== lv.CourseID || Number(lv.LevelNo) > Number(s.CurrentLevel)) throw new Error('This material is not part of your current course');
+    if (s.Mode === 'Online' && String(lv.LevelNo) === String(s.CurrentLevel) && settings_().OnlineLockSlides !== 'No') {
+      const c = ctx_();
+      if (Number(m.Day) > testState_(s.StudentID, lv, c).unlockedUpTo) throw new Error('🔒 This day is locked. Pass the test of the previous day first.');
+    }
+  }
+  const id = fileId_(m.MaterialURL);
+  const no = function (why) { return { unsupported: true, reason: why, title: m.Topic }; };
+  if (!id) return no('This material is a web link, which cannot be shown safely. Admin: upload it as a PDF.');
+  let f;
+  try { f = DriveApp.getFileById(id); } catch (e) { return no('The file could not be opened. Admin: upload it again.'); }
+  const mime = f.getMimeType();
+  let blob;
+  if (mime === 'application/pdf' || /^image\//.test(mime)) blob = f.getBlob();
+  else if (/google-apps\.(presentation|document)/.test(mime)) blob = f.getAs('application/pdf');
+  else return no('PowerPoint files cannot be shown safely inside the app. Admin: upload the PDF version (PowerPoint: File > Save as > PDF) or a Google Slides link.');
+  const bytes = blob.getBytes();
+  if (bytes.length > 30 * 1024 * 1024) return no('This file is too big to show (over 30 MB). Admin: upload a smaller PDF.');
+  return { mime: blob.getContentType(), data: Utilities.base64Encode(bytes), title: m.Topic };
+}
+
+/* ======================= BILLING (kits, components, products) ======================= */
+
+function saveProduct_(a) {
+  const name = String(a.Name || '').trim();
+  if (!name) throw new Error('Product name is required');
+  const price = money_(a.Price);
+  if (price < 0) throw new Error('Price cannot be negative');
+  const rows = readTable_('Products');
+  const o = { Name: name, Type: ['Kit', 'Component', 'Product'].indexOf(a.Type) >= 0 ? a.Type : 'Product', Price: price,
+    CourseID: a.CourseID || '', Active: a.Active === 'No' ? 'No' : 'Yes', Notes: a.Notes || '' };
+  if (a.ProductID) {
+    const p = rows.find(function (x) { return x.ProductID === a.ProductID; });
+    if (!p) throw new Error('Product not found');
+    Object.assign(p, o); updateObj_('Products', p);
+  } else appendObjs_('Products', [Object.assign({ ProductID: nextId_('P', rows.map(function (r) { return r.ProductID; })) }, o)]);
+  return readTable_('Products').map(clean_);
+}
+function nextBill_() {
+  let max = 0;
+  readTable_('Purchases').forEach(function (p) { const n = parseInt(String(p.BillNo).replace(/\D/g, ''), 10); if (n > max) max = n; });
+  return 'BL' + String(max + 1).padStart(5, '0');
+}
+function enteredBy_(a, u) {
+  const who = String(a.EnteredBy || '').trim();
+  if (u.role === 'billing' && !who) throw new Error('Choose who is making this entry (or choose Other and type the name)');
+  return who || u.name || u.username;
+}
+/** One bill for one student, with one or more kits / components / products. */
+function createBill_(a, u) {
+  const s = readTable_('Students').find(function (x) { return x.StudentID === a.StudentID; });
+  if (!s) throw new Error('Choose the student');
+  const items = (a.Items || []).filter(function (it) { return it && (it.ProductID || String(it.Item || '').trim()); });
+  if (!items.length) throw new Error('Add at least one item');
+  if (items.length > 25) throw new Error('Too many items in one bill');
+  const who = enteredBy_(a, u), billNo = nextBill_(), today = today_();
+  const products = readTable_('Products');
+  const modes = list_(settings_().PaymentModes);
+  const mode = modes.find(function (m) { return key_(m) === key_(a.Mode); }) || modes[0] || 'Cash';
+  const rows = [], pays = [];
+  let rc = parseInt(nextReceipt_().replace(/\D/g, ''), 10);
+  items.forEach(function (it) {
+    const p = it.ProductID ? products.find(function (x) { return x.ProductID === it.ProductID; }) : null;
+    const name = p ? p.Name : String(it.Item).trim();
+    const type = p ? p.Type : (['Kit', 'Component', 'Product'].indexOf(it.Type) >= 0 ? it.Type : 'Product');
+    const qty = Math.max(1, Math.round(num_(it.Qty, 1)));
+    const price = it.Price !== undefined && it.Price !== '' ? money_(it.Price) : money_(p && p.Price);
+    const amount = it.Amount !== undefined && it.Amount !== '' ? money_(it.Amount) : price * qty;
+    if (amount < 0) throw new Error('Amount cannot be negative');
+    const got = Math.min(amount, Math.max(0, money_(it.Collected)));
+    const given = it.Provided === 'Yes' || it.Provided === true ? 'Yes' : 'No';
+    const due = toIsoDate_(it.DueDate) || (got < amount ? addDays_(today, 7) : '');
+    const pid = uid_();
+    rows.push({ PurchaseID: pid, StudentID: s.StudentID, Type: type, Item: name + (qty > 1 ? ' × ' + qty : ''), Amount: amount, Provided: given,
+      ProvidedDate: given === 'Yes' ? today : '', Date: today, AddedBy: u.username, Note: it.Note || '', ProductID: p ? p.ProductID : '',
+      Qty: qty, DueDate: due, BillNo: billNo, EnteredBy: who });
+    if (got > 0) pays.push({ PayID: uid_(), ReceiptNo: 'RC' + String(rc++).padStart(5, '0'), StudentID: s.StudentID, Date: today, Amount: got, Mode: mode,
+      Towards: 'Purchase', PurchaseID: pid, Reference: a.Reference || '', ReceivedBy: u.username, Note: name, Timestamp: now_(), BillNo: billNo, EnteredBy: who });
+  });
+  appendObjs_('Purchases', rows);
+  appendObjs_('Payments', pays);
+  return bill_(billNo);
+}
+function bill_(billNo) {
+  const items = readTable_('Purchases').filter(function (p) { return p.BillNo === billNo; });
+  if (!items.length) throw new Error('Bill not found');
+  const s = readTable_('Students').find(function (x) { return x.StudentID === items[0].StudentID; }) || {};
+  const pays = readTable_('Payments').filter(function (p) { return p.StudentID === s.StudentID; });
+  const list = purchaseList_(items, pays);
+  const billPays = pays.filter(function (p) { return p.BillNo === billNo; });
+  return { BillNo: billNo, Date: items[0].Date, EnteredBy: items[0].EnteredBy, StudentID: s.StudentID, StudentName: s.Name, ParentName: s.ParentName,
+    Phone1: s.ParentPhone1, Phone2: s.ParentPhone2, Items: list,
+    Total: list.reduce(function (n, x) { return n + x.Amount; }, 0), Paid: list.reduce(function (n, x) { return n + x.Paid; }, 0),
+    Pending: list.reduce(function (n, x) { return n + x.Pending; }, 0), Mode: billPays.length ? billPays[0].Mode : '',
+    Reference: billPays.length ? billPays[0].Reference : '' };
+}
+/** For the billing screen: the student's kits / components / products and their status (no tuition fee details). */
+function studentItems_(a) {
+  const s = readTable_('Students').find(function (x) { return x.StudentID === a.StudentID; });
+  if (!s) throw new Error('Student not found');
+  const pays = readTable_('Payments').filter(function (p) { return p.StudentID === s.StudentID; });
+  const c = feeCtx_();
+  return { StudentID: s.StudentID, Name: s.Name, ParentName: s.ParentName, Phone1: s.ParentPhone1, Phone2: s.ParentPhone2, Status: s.Status,
+    Course: c.courses[s.CourseID] || '', Level: c.levels[s.CourseID + '|' + s.CurrentLevel] || '',
+    items: purchaseList_(readTable_('Purchases').filter(function (p) { return p.StudentID === s.StudentID; }), pays)
+      .sort(function (x, y) { return x.Date < y.Date ? 1 : -1; }) };
+}
+function collectItem_(a, u) {
+  const p = readTable_('Purchases').find(function (x) { return x.PurchaseID === a.PurchaseID; });
+  if (!p) throw new Error('Item not found');
+  const r = addPayment_({ StudentID: p.StudentID, Amount: a.Amount, Mode: a.Mode, Towards: 'Purchase', PurchaseID: p.PurchaseID, Note: p.Item,
+    Reference: a.Reference, BillNo: p.BillNo, EnteredBy: enteredBy_(a, u) }, u);
+  return r;
+}
+function giveItem_(a, u) {
+  const p = readTable_('Purchases').find(function (x) { return x.PurchaseID === a.PurchaseID; });
+  if (!p) throw new Error('Item not found');
+  p.Provided = 'Yes'; p.ProvidedDate = today_();
+  if (a.EnteredBy) p.Note = (p.Note ? p.Note + ' | ' : '') + 'Given by ' + enteredBy_(a, u);
+  updateObj_('Purchases', p);
+  return { ok: true };
+}
+function bills_(a) {
+  const from = isDate_(a.From) ? a.From : addDays_(today_(), -7), to = isDate_(a.To) ? a.To : today_();
+  const nos = {};
+  readTable_('Purchases').forEach(function (p) { if (p.BillNo && p.Date >= from && p.Date <= to && (!a.StudentID || p.StudentID === a.StudentID)) nos[p.BillNo] = 1; });
+  return Object.keys(nos).sort().reverse().slice(0, 500).map(bill_);
+}
+/** Admin overview: collected / pending / overdue for tuition fee, kits, components and products. */
+function billingSummary_(a) {
+  const from = isDate_(a.From) ? a.From : today_().slice(0, 8) + '01', to = isDate_(a.To) ? a.To : today_();
+  const c = feeCtx_(), today = c.today, studs = {};
+  readTable_('Students').forEach(function (s) { studs[s.StudentID] = s; });
+  const allPays = readTable_('Payments'), purch = readTable_('Purchases'), pt = {};
+  purch.forEach(function (p) { pt[p.PurchaseID] = p; });
+  const items = [];
+  Object.keys(c.purch).forEach(function (sid) {
+    const s = studs[sid] || {};
+    purchaseList_(c.purch[sid], c.pays[sid] || []).forEach(function (p) {
+      items.push(Object.assign(p, { StudentName: s.Name || sid, StudentStatus: s.Status || '', StudentMode: modeOf_(s), ParentName: s.ParentName || '', Phone1: s.ParentPhone1 || '', Phone2: s.ParentPhone2 || '' }));
+    });
+  });
+  const tuition = readTable_('Students').map(function (s) { return feeRow_(s, c); }).filter(function (r) { return r.Pending > 0; });
+  const payments = allPays.filter(function (p) { return p.Date >= from && p.Date <= to; }).map(function (p) {
+    const it = pt[p.PurchaseID], s = studs[p.StudentID] || {};
+    return { Date: p.Date, ReceiptNo: p.ReceiptNo, BillNo: p.BillNo, StudentID: p.StudentID, StudentName: s.Name || p.StudentID, Amount: money_(p.Amount), Mode: p.Mode,
+      StudentMode: modeOf_(s), Category: p.Towards === 'Purchase' ? (it ? it.Type : 'Kit') : 'Tuition fee', For: p.Towards === 'Purchase' ? (it ? it.Item : '') : (p.Note || 'Course fee'),
+      EnteredBy: p.EnteredBy || c.names[p.ReceivedBy] || p.ReceivedBy };
+  });
+  const makeCards = function (mode) {
+    const ok = function (x) { return !mode || x.StudentMode === mode; };
+    const cards = {}, tu = tuition.filter(ok), pay = payments.filter(ok);
+    ['Tuition fee', 'Kit', 'Component', 'Product'].forEach(function (k) {
+      const its = items.filter(function (i) { return i.Type === k && ok(i); });
+      cards[k] = {
+        collected: pay.filter(function (p) { return p.Category === k; }).reduce(function (n, p) { return n + p.Amount; }, 0),
+        pending: k === 'Tuition fee' ? tu.reduce(function (n, r) { return n + r.Pending; }, 0) : its.reduce(function (n, i) { return n + i.Pending; }, 0),
+        overdue: k === 'Tuition fee' ? tu.reduce(function (n, r) { return n + r.Overdue; }, 0) : its.filter(function (i) { return i.Overdue; }).reduce(function (n, i) { return n + i.Pending; }, 0),
+        notIssued: k === 'Tuition fee' ? 0 : its.filter(function (i) { return i.Provided !== 'Yes'; }).length,
+      };
+    });
+    cards.Total = { collected: pay.reduce(function (n, p) { return n + p.Amount; }, 0) };
+    return cards;
+  };
+  return { from: from, to: to, cards: makeCards(''), cardsByMode: { Offline: makeCards('Offline'), Online: makeCards('Online') }, items: items, tuition: tuition, payments: payments };
+}
+
+
+/* ======================= MODULES & MODULE MARKS ======================= */
+
+/** Adds day ranges to modules: module 1 = days 1..n, module 2 = the next days, and so on. */
+function moduleRanges_(mods) {
+  let d = 1;
+  return mods.slice().sort(function (a, b) { return Number(a.ModuleNo) - Number(b.ModuleNo); }).map(function (m) {
+    const n = Math.max(1, num_(m.Days, 1)), o = Object.assign(clean_(m), { FromDay: d, ToDay: d + n - 1 });
+    d += n; return o;
+  });
+}
+function saveModules_(a) {
+  const lv = readTable_('Levels').find(function (l) { return l.LevelID === a.LevelID; });
+  if (!lv) throw new Error('Level not found');
+  const list = (a.Modules || []).filter(function (m) { return String(m.Name || '').trim(); });
+  list.forEach(function (m) { if (!(Number(m.Days) >= 1 && Number(m.Days) <= 60)) throw new Error('Each module needs 1 to 60 days'); });
+  const old = readTable_('Modules').filter(function (m) { return m.LevelID === lv.LevelID; });
+  const keep = {}; list.forEach(function (m) { if (m.ModuleID) keep[m.ModuleID] = 1; });
+  const marks = readTable_('Marks');
+  old.forEach(function (m) {
+    if (!keep[m.ModuleID] && marks.some(function (x) { return x.ModuleID === m.ModuleID; })) throw new Error('Module "' + m.Name + '" already has marks, so it cannot be removed. You can rename it.');
+  });
+  deleteRows_('Modules', old);
+  appendObjs_('Modules', list.map(function (m, i) {
+    return { ModuleID: m.ModuleID || (lv.LevelID + '-M' + uid_().slice(0, 4)), LevelID: lv.LevelID, ModuleNo: i + 1, Name: String(m.Name).trim(), Days: Number(m.Days) };
+  }));
+  return { courses: coursesFull_() };
+}
+/** Students to give marks to for one module (offline: everyone in that level; online tutor: own batches). */
+function marksSheet_(a, u) {
+  const mod = readTable_('Modules').find(function (m) { return m.ModuleID === a.ModuleID; });
+  if (!mod) throw new Error('Module not found');
+  const lv = readTable_('Levels').find(function (l) { return l.LevelID === mod.LevelID; }) || {};
+  const mineB = u.role === 'onlinetrainer' ? myBatchIds_(u) : null;
+  const marks = {}; readTable_('Marks').forEach(function (m) { if (m.ModuleID === mod.ModuleID) marks[m.StudentID] = m; });
+  const batches = {}; readTable_('OnlineBatches').forEach(function (b) { batches[b.BatchID] = b.Name; });
+  return readTable_('Students').filter(function (s) {
+    if (s.Status !== 'Active' && !marks[s.StudentID]) return false;
+    if (s.CourseID !== lv.CourseID || String(s.CurrentLevel) !== String(lv.LevelNo)) return !!marks[s.StudentID];
+    if (mineB) return s.Mode === 'Online' && mineB.indexOf(s.OnlineBatch) >= 0;
+    if (a.Mode) return (s.Mode || 'Offline') === a.Mode && (!a.BatchID || s.OnlineBatch === a.BatchID);
+    return true;
+  }).sort(byName_).map(function (s) {
+    const m = marks[s.StudentID] || {};
+    return { StudentID: s.StudentID, Name: s.Name, Mode: s.Mode || 'Offline', Batch: batches[s.OnlineBatch] || '', Marks: m.Marks === undefined ? '' : m.Marks, Remarks: m.Remarks || '' };
+  });
+}
+function saveMarks_(a, u) {
+  const mod = readTable_('Modules').find(function (m) { return m.ModuleID === a.ModuleID; });
+  if (!mod) throw new Error('Module not found');
+  const rows = readTable_('Marks'), add = [];
+  let n = 0;
+  (a.Marks || []).forEach(function (x) {
+    if (x.Marks === '' || x.Marks === null || x.Marks === undefined) return;
+    const v = Number(x.Marks);
+    if (isNaN(v) || v < 0 || v > 10) throw new Error('Marks must be between 0 and 10 (' + x.StudentID + ')');
+    const ex = rows.find(function (r) { return r.ModuleID === mod.ModuleID && r.StudentID === x.StudentID; });
+    if (ex) { ex.Marks = v; ex.Remarks = x.Remarks || ''; ex.By = u.username; ex.Date = today_(); updateObj_('Marks', ex); }
+    else add.push({ MarkID: uid_(), StudentID: x.StudentID, ModuleID: mod.ModuleID, Marks: v, Remarks: x.Remarks || '', By: u.username, Date: today_() });
+    n++;
+  });
+  appendObjs_('Marks', add);
+  return { saved: n };
+}
+
+/* ======================= ONLINE DAILY TESTS (MCQ) ======================= */
+
+function normAns_(v) { const k = String(v || '').trim().toUpperCase().replace(/^OPTION\s*/, ''); return ['A', 'B', 'C', 'D'].indexOf(k.charAt(0)) >= 0 ? k.charAt(0) : ''; }
+function questions_(a) {
+  return readTable_('Questions').filter(function (q) { return q.LevelID === a.LevelID; }).map(clean_)
+    .sort(function (x, y) { return Number(x.Day) - Number(y.Day) || Number(x.No) - Number(y.No); });
+}
+/** Replaces the questions of one day. Each question: Question, A, B, C, D, Answer (A/B/C/D). */
+function saveQuestions_(a) {
+  if (!readTable_('Levels').some(function (l) { return l.LevelID === a.LevelID; })) throw new Error('Level not found');
+  const day = Number(a.Day);
+  if (!day) throw new Error('Choose the day');
+  const list = (a.Questions || []).filter(function (q) { return String(q.Question || '').trim(); }).map(function (q, i) {
+    const ans = normAns_(q.Answer);
+    if (!ans) throw new Error('Question ' + (i + 1) + ': the answer must be A, B, C or D');
+    ['A', 'B'].forEach(function (k) { if (!String(q[k] || '').trim()) throw new Error('Question ' + (i + 1) + ': options A and B are required'); });
+    if (!String(q[ans] || '').trim()) throw new Error('Question ' + (i + 1) + ': the correct option ' + ans + ' is empty');
+    return { QID: uid_(), LevelID: a.LevelID, Day: day, No: i + 1, Question: String(q.Question).trim(), A: q.A || '', B: q.B || '', C: q.C || '', D: q.D || '', Answer: ans };
+  });
+  deleteRows_('Questions', readTable_('Questions').filter(function (q) { return q.LevelID === a.LevelID && Number(q.Day) === day; }));
+  appendObjs_('Questions', list);
+  return { count: list.length, courses: coursesFull_() };
+}
+/** Paste many: each line "Day | Question | A | B | C | D | Answer" (tab or |). Replaces the questions of the days pasted. */
+function importQuestions_(a) {
+  const byDay = {};
+  String(a.text || '').split(/\r?\n/).forEach(function (line) {
+    const p = line.split(/\t|\|/).map(function (x) { return x.trim(); });
+    const d = Number(String(p[0]).replace(/^day\s*/i, ''));
+    if (!d || p.length < 4) return;
+    (byDay[d] = byDay[d] || []).push({ Question: p[1], A: p[2], B: p[3], C: p[4] || '', D: p[5] || '', Answer: p[6] || p[p.length - 1] });
+  });
+  const days = Object.keys(byDay);
+  if (!days.length) throw new Error('No questions found. Each line: Day | Question | A | B | C | D | Answer');
+  let n = 0;
+  days.forEach(function (d) { n += saveQuestions_({ LevelID: a.LevelID, Day: d, Questions: byDay[d] }).count; });
+  return { count: n, days: days.length, courses: coursesFull_() };
+}
+/** Which days an online student has unlocked: day 1 is open; each next day opens after passing the test of the day before. */
+function testState_(id, lv, c) {
+  const days = (c.curBy[lv.LevelID] || []).map(function (d) { return Number(d.Day); }).sort(function (a, b) { return a - b; });
+  const best = {}, passed = {}, tries = {};
+  (c.attemptsBy[id] || []).filter(function (x) { return x.LevelID === lv.LevelID; }).forEach(function (x) {
+    const d = Number(x.Day), pct = Number(x.Score) / Math.max(1, Number(x.Total));
+    tries[d] = (tries[d] || 0) + 1;
+    if (best[d] === undefined || pct > best[d]) best[d] = pct;
+    if (x.Passed === 'Yes') passed[d] = 1;
+  });
+  let unlocked = days.length ? days[0] : 1;
+  for (let i = 0; i < days.length; i++) {
+    unlocked = days[i];
+    if (!(c.qCount[lv.LevelID + '|' + days[i]] > 0) || passed[days[i]]) continue;
+    break;
+  }
+  const bv = Object.keys(best).map(function (k) { return best[k]; });
+  return { unlockedUpTo: unlocked, passed: Object.keys(passed).length, passedDays: passed, best: best, tries: tries,
+    daysWithTests: days.filter(function (d) { return c.qCount[lv.LevelID + '|' + d] > 0; }).length,
+    testPct: bv.length ? Math.round(bv.reduce(function (n, x) { return n + x; }, 0) * 100 / bv.length) : null };
+}
+function onlineStudent_(u) {
+  const s = readTable_('Students').find(function (x) { return x.StudentID === u.studentId; });
+  if (!s) throw new Error('Student not found');
+  return s;
+}
+function getTest_(a, u) {
+  const s = onlineStudent_(u), c = ctx_();
+  const lv = c.levelMap[s.CourseID + '|' + s.CurrentLevel] || {};
+  if (a.LevelID !== lv.LevelID) throw new Error('Tests are only for your current level');
+  const ts = testState_(s.StudentID, lv, c);
+  if (Number(a.Day) > ts.unlockedUpTo) throw new Error('🔒 This day is locked. Pass the previous test first.');
+  const qs = readTable_('Questions').filter(function (q) { return q.LevelID === lv.LevelID && Number(q.Day) === Number(a.Day); });
+  if (!qs.length) throw new Error('No test for this day yet');
+  const n = Math.min(qs.length, num_(settings_().TestQuestions, 5));
+  const pick = qs.slice().sort(function () { return Math.random() - 0.5; }).slice(0, n);
+  return { LevelID: lv.LevelID, Day: Number(a.Day), need: needToPass_(n), questions: pick.map(function (q) {
+    return { QID: q.QID, Question: q.Question, options: ['A', 'B', 'C', 'D'].filter(function (k) { return String(q[k]).trim(); }).map(function (k) { return { key: k, text: q[k] }; }) };
+  }) };
+}
+function needToPass_(n) { const st = settings_(); return Math.min(n, Math.ceil(n * num_(st.TestPassMark, 4) / Math.max(1, num_(st.TestQuestions, 5)))); }
+function submitTest_(a, u) {
+  const s = onlineStudent_(u), c = ctx_();
+  const lv = c.levelMap[s.CourseID + '|' + s.CurrentLevel] || {};
+  if (a.LevelID !== lv.LevelID) throw new Error('Tests are only for your current level');
+  if (Number(a.Day) > testState_(s.StudentID, lv, c).unlockedUpTo) throw new Error('This day is locked');
+  const qs = {}; readTable_('Questions').forEach(function (q) { if (q.LevelID === lv.LevelID && Number(q.Day) === Number(a.Day)) qs[q.QID] = q; });
+  const ids = Object.keys(a.Answers || {}).filter(function (k) { return qs[k]; });
+  if (!ids.length) throw new Error('Answer the questions first');
+  const result = ids.map(function (k) { return { QID: k, ok: normAns_(a.Answers[k]) === qs[k].Answer }; });
+  const score = result.filter(function (r) { return r.ok; }).length, need = needToPass_(ids.length), passed = score >= need;
+  appendObjs_('Attempts', [{ AttemptID: uid_(), StudentID: s.StudentID, LevelID: lv.LevelID, Day: Number(a.Day), Score: score, Total: ids.length,
+    Passed: passed ? 'Yes' : 'No', Timestamp: now_() }]);
+  CACHE_ = {};
+  const ts = testState_(s.StudentID, lv, ctx_());
+  return { score: score, total: ids.length, need: need, passed: passed, unlockedUpTo: ts.unlockedUpTo,
+    review: result.map(function (r) { return { QID: r.QID, ok: r.ok, answer: passed ? qs[r.QID].Answer : '' }; }) };
+}
+
+/* ======================= ONLINE BATCHES, CLASSES & RECORDINGS ======================= */
+
+function myBatchIds_(u) { return readTable_('OnlineBatches').filter(function (b) { return b.Trainer === u.username; }).map(function (b) { return b.BatchID; }); }
+function checkBatchSeat_(batchId, s) {
+  const b = readTable_('OnlineBatches').find(function (x) { return x.BatchID === batchId; });
+  if (!b) throw new Error('Online batch not found');
+  if (b.Active === 'No') throw new Error('Online batch "' + b.Name + '" is closed');
+  if (s.CourseID && b.CourseID !== s.CourseID) throw new Error('Online batch "' + b.Name + '" is for a different course');
+  const cap = num_(b.Capacity, num_(settings_().BatchCapacity, 10));
+  const n = readTable_('Students').filter(function (x) { return x.OnlineBatch === batchId && x.Status === 'Active' && x.StudentID !== s.StudentID; }).length;
+  if (n >= cap) throw new Error('Online batch "' + b.Name + '" is full (' + cap + ' students). Choose another batch or raise its capacity.');
+}
+function onlineBatches_(a, u) {
+  const c = ctx_();
+  return readTable_('OnlineBatches').filter(function (b) { return u.role !== 'onlinetrainer' || b.Trainer === u.username; }).map(function (b) {
+    const studs = c.students.filter(function (s) { return s.OnlineBatch === b.BatchID && s.Status === 'Active'; }).sort(byName_);
+    const cls = (c.oclsBy[b.BatchID] || []).slice().sort(function (x, y) { return x.Date < y.Date ? 1 : -1; });
+    const lv = c.levelMap[b.CourseID + '|' + b.LevelNo] || {};
+    return Object.assign(clean_(b), { TrainerName: c.names[b.Trainer] || b.Trainer, Course: (c.courseMap[b.CourseID] || {}).Name || '', LevelName: lv.Name || '',
+      LevelID: lv.LevelID || '', Capacity: num_(b.Capacity, num_(c.st.BatchCapacity, 10)),
+      students: studs.map(function (s) { return { StudentID: s.StudentID, Name: s.Name, Phone1: s.ParentPhone1, ParentName: s.ParentName, LevelNo: s.CurrentLevel }; }),
+      lastClass: cls[0] ? clean_(cls[0]) : null, classes: cls.length,
+      nextDay: cls.reduce(function (m, x) { return Math.max(m, num_(x.Day, 0)); }, 0) + 1 });
+  });
+}
+function saveOnlineBatch_(a) {
+  const name = String(a.Name || '').trim();
+  if (!name) throw new Error('Batch name is required');
+  if (!findCourse_(a.CourseID)) throw new Error('Choose the course');
+  const t = readTable_('Users').find(function (x) { return x.Username === a.Trainer && x.Role === 'onlinetrainer'; });
+  if (!t) throw new Error('Choose the online tutor (create one under Logins first)');
+  const link = String(a.MeetLink || '').trim();
+  if (link && !/^https:\/\//.test(link)) throw new Error('The class link must start with https:// (Zoom or Google Meet link)');
+  const rows = readTable_('OnlineBatches');
+  const o = { Name: name, CourseID: a.CourseID, LevelNo: a.LevelNo || 1, Trainer: a.Trainer, Schedule: a.Schedule || '', MeetLink: link,
+    Capacity: num_(a.Capacity, num_(settings_().BatchCapacity, 10)), Active: a.Active === 'No' ? 'No' : 'Yes' };
+  if (a.BatchID) { const b = rows.find(function (x) { return x.BatchID === a.BatchID; }); if (!b) throw new Error('Batch not found'); Object.assign(b, o); updateObj_('OnlineBatches', b); return { BatchID: b.BatchID }; }
+  const id = nextId_('OB', rows.map(function (r) { return r.BatchID; }));
+  appendObjs_('OnlineBatches', [Object.assign({ BatchID: id }, o)]);
+  return { BatchID: id };
+}
+/** Put a student in an online batch (or move them to another one). Empty BatchID = remove from batch. */
+function assignOnline_(a) {
+  const s = readTable_('Students').find(function (x) { return x.StudentID === a.StudentID; });
+  if (!s) throw new Error('Student not found');
+  if (a.BatchID) { checkBatchSeat_(a.BatchID, s); s.Mode = 'Online'; }
+  s.OnlineBatch = a.BatchID || '';
+  updateObj_('Students', s);
+  return { ok: true };
+}
+function startOnlineClass_(a, u) {
+  const b = readTable_('OnlineBatches').find(function (x) { return x.BatchID === a.BatchID; });
+  if (!b) throw new Error('Batch not found');
+  if (u.role === 'onlinetrainer' && b.Trainer !== u.username) throw new Error('This is not your batch');
+  const date = toIsoDate_(a.Date) || today_();
+  if (date > today_()) throw new Error('Cannot start a class for a future date');
+  const rows = readTable_('OnlineClasses');
+  let cl = rows.find(function (x) { return x.BatchID === b.BatchID && x.Date === date; });
+  if (!cl) {
+    const lv = levelRow_(b.CourseID, b.LevelNo) || {};
+    const cur = readTable_('Curriculum').find(function (m) { return m.LevelID === lv.LevelID && Number(m.Day) === Number(a.Day); });
+    cl = { ClassID: 'OC-' + date.replace(/-/g, '') + '-' + uid_().slice(0, 5), BatchID: b.BatchID, Date: date, Day: a.Day || '', Topic: a.Topic || (cur ? cur.Topic : ''),
+      Trainer: b.Trainer, Status: 'Live', CreatedAt: now_() };
+    appendObjs_('OnlineClasses', [cl]);
+  }
+  return { ClassID: cl.ClassID, MeetLink: b.MeetLink };
+}
+/** After (or during) the class: who joined, and the recording link / file. */
+function saveOnlineClass_(a, u) {
+  const cl = readTable_('OnlineClasses').find(function (x) { return x.ClassID === a.ClassID; });
+  if (!cl) throw new Error('Class not found');
+  if (u.role === 'onlinetrainer' && cl.Trainer !== u.username) throw new Error('This is not your class');
+  const b = readTable_('OnlineBatches').find(function (x) { return x.BatchID === cl.BatchID; }) || {};
+  if (a.Joined) {
+    const att = readTable_('OnlineAttendance'), add = [];
+    Object.keys(a.Joined).forEach(function (sid) {
+      const v = a.Joined[sid] ? 'Yes' : 'No';
+      const ex = att.find(function (x) { return x.ClassID === cl.ClassID && x.StudentID === sid; });
+      if (ex) { if (ex.Joined !== v) { ex.Joined = v; ex.Timestamp = now_(); updateObj_('OnlineAttendance', ex); } }
+      else add.push({ ClassID: cl.ClassID, StudentID: sid, Date: cl.Date, Joined: v, Timestamp: now_() });
+    });
+    appendObjs_('OnlineAttendance', add);
+    // first class joined = joining date
+    const studs = readTable_('Students');
+    Object.keys(a.Joined).forEach(function (sid) {
+      const s = studs.find(function (x) { return x.StudentID === sid; });
+      if (s && a.Joined[sid] && (!isDate_(s.JoinDate) || s.JoinDate > cl.Date)) { s.JoinDate = cl.Date; if (!isDate_(s.LevelStartDate)) { s.LevelStartDate = cl.Date; fixHistoryStart_(s); } updateObj_('Students', s); }
+    });
+  }
+  if (a.Day !== undefined) cl.Day = a.Day;
+  if (a.Topic !== undefined) cl.Topic = a.Topic;
+  const days = num_(settings_().RecordingDays, 30);
+  if (a.file && a.file.data) {
+    const url = saveFile_({ data: a.file.data, mime: a.file.mime || 'video/mp4', name: cl.Date + ' ' + (b.Name || '') + ' recording' }, 'Online Recordings');
+    cl.RecordingURL = url; cl.RecordingFileId = fileId_(url); cl.ExpiresOn = addDays_(cl.Date, days);
+  } else if (a.RecordingURL !== undefined && String(a.RecordingURL).trim() !== cl.RecordingURL) {
+    const link = String(a.RecordingURL).trim();
+    if (link && !/^https:\/\//.test(link)) throw new Error('The recording link must start with https://');
+    cl.RecordingURL = link; cl.RecordingFileId = ''; cl.ExpiresOn = link ? addDays_(cl.Date, days) : '';
+  }
+  if (a.Complete) cl.Status = 'Completed';
+  updateObj_('OnlineClasses', cl);
+  return { ok: true, ExpiresOn: cl.ExpiresOn };
+}
+function onlineClasses_(a, u) {
+  const c = ctx_(), mineB = u.role === 'onlinetrainer' ? myBatchIds_(u) : null;
+  const att = groupBy_(readTable_('OnlineAttendance'), 'ClassID');
+  return readTable_('OnlineClasses').filter(function (x) {
+    return (!mineB || mineB.indexOf(x.BatchID) >= 0) && (!a.BatchID || x.BatchID === a.BatchID) && (!a.From || x.Date >= a.From) && (!a.To || x.Date <= a.To);
+  }).map(function (x) {
+    const b = c.batchMap[x.BatchID] || {}, at = att[x.ClassID] || [];
+    return Object.assign(clean_(x), { BatchName: b.Name || '', TrainerName: c.names[x.Trainer] || x.Trainer, Joined: at.filter(function (y) { return y.Joined === 'Yes'; }).length,
+      Students: c.students.filter(function (s) { return s.OnlineBatch === x.BatchID && s.Status === 'Active'; }).length,
+      JoinedIds: at.filter(function (y) { return y.Joined === 'Yes'; }).map(function (y) { return y.StudentID; }),
+      DaysLeft: x.ExpiresOn ? daysBetween_(c.today, x.ExpiresOn) : null });
+  }).sort(function (x, y) { return x.Date < y.Date ? 1 : -1; });
+}
+/** Runs every night (trigger made by setup): removes class recordings older than RecordingDays. */
+function cleanupRecordings() {
+  CACHE_ = {};
+  const today = today_();
+  let me = '';
+  try { me = Session.getEffectiveUser().getEmail(); } catch (e) { }
+  readTable_('OnlineClasses').filter(function (x) { return x.RecordingURL && x.ExpiresOn && x.ExpiresOn < today; }).forEach(function (x) {
+    const id = x.RecordingFileId || fileId_(x.RecordingURL);
+    if (id) {
+      try { const f = DriveApp.getFileById(id); if (x.RecordingFileId || (me && f.getOwner() && f.getOwner().getEmail() === me)) f.setTrashed(true); } catch (e) { /* not ours or already gone */ }
+    }
+    x.RecordingURL = ''; x.RecordingFileId = ''; x.Status = 'Completed';
+    updateObj_('OnlineClasses', x);
+  });
+  return 'done';
+}
+/** Everything the online student (or parent) sees: batch, join link, day-by-day lock, recordings, tests. */
+function onlineHome_(a, u) {
+  const s = onlineStudent_(u), c = ctx_();
+  if (s.Mode !== 'Online') throw new Error('This is for online students');
+  const lv = c.levelMap[s.CourseID + '|' + s.CurrentLevel] || {};
+  const b = c.batchMap[s.OnlineBatch] || null;
+  const ts = testState_(s.StudentID, lv, c);
+  const joined = {}; (c.oattBy[s.StudentID] || []).forEach(function (x) { if (x.Joined === 'Yes') joined[x.ClassID] = 1; });
+  const cls = b ? (c.oclsBy[b.BatchID] || []).slice().sort(function (x, y) { return x.Date < y.Date ? 1 : -1; }) : [];
+  const days = (c.curBy[lv.LevelID] || []).slice().sort(function (x, y) { return Number(x.Day) - Number(y.Day); }).map(function (d) {
+    const locked = Number(d.Day) > ts.unlockedUpTo;
+    const recs = cls.filter(function (x) { return Number(x.Day) === Number(d.Day) && x.RecordingURL && (!x.ExpiresOn || x.ExpiresOn >= c.today); })
+      .map(function (x) { return { Date: x.Date, URL: locked ? '' : x.RecordingURL, ExpiresOn: x.ExpiresOn, DaysLeft: x.ExpiresOn ? daysBetween_(c.today, x.ExpiresOn) : null, Joined: !!joined[x.ClassID] }; });
+    return { Day: Number(d.Day), Topic: d.Topic, Outcome: d.Outcome, HasMaterial: !!d.MaterialURL, LevelID: lv.LevelID, locked: locked,
+      slidesOpen: !locked || c.st.OnlineLockSlides === 'No',
+      QCount: c.qCount[lv.LevelID + '|' + Number(d.Day)] || 0, passed: !!ts.passedDays[Number(d.Day)], tries: ts.tries[Number(d.Day)] || 0,
+      best: ts.best[Number(d.Day)] !== undefined ? Math.round(ts.best[Number(d.Day)] * 100) : null, recordings: recs,
+      classes: cls.filter(function (x) { return Number(x.Day) === Number(d.Day); }).map(function (x) { return { Date: x.Date, Joined: !!joined[x.ClassID] }; }) };
+  });
+  const live = cls.find(function (x) { return x.Date === c.today && x.Status === 'Live'; });
+  return { student: { StudentID: s.StudentID, Name: s.Name }, batch: b ? { BatchID: b.BatchID, Name: b.Name, Schedule: b.Schedule, MeetLink: b.MeetLink,
+      TrainerName: c.names[b.Trainer] || b.Trainer } : null, liveToday: !!live, unlockedUpTo: ts.unlockedUpTo, days: days,
+    need: needToPass_(num_(c.st.TestQuestions, 5)), perTest: num_(c.st.TestQuestions, 5), canTakeTests: u.role === 'student', today: c.today };
+}
+
+/* ======================= ANNOUNCEMENTS ======================= */
+
+function saveAnnouncement_(a, u) {
+  const title = String(a.Title || '').trim();
+  if (!title) throw new Error('Write a title');
+  let img = '';
+  if (a.image && a.image.data) img = saveFile_({ data: a.image.data, mime: a.image.mime || 'image/jpeg', name: 'Announcement ' + now_() + '.jpg' }, 'Announcements');
+  appendObjs_('Announcements', [{ AnnID: uid_(), Title: title, Body: String(a.Body || '').trim(), ImageURL: img,
+    Audience: ['Students', 'Parents'].indexOf(a.Audience) >= 0 ? a.Audience : 'Both', Mode: ['Offline', 'Online'].indexOf(a.Mode) >= 0 ? a.Mode : 'All',
+    CourseID: a.CourseID || '', LevelNo: a.LevelNo || '', BatchID: a.BatchID || '', StartDate: toIsoDate_(a.StartDate) || today_(),
+    EndDate: toIsoDate_(a.EndDate) || '', CreatedBy: u.name || u.username, CreatedAt: now_() }]);
+  return { ok: true };
+}
+function deleteAnnouncement_(a) {
+  deleteRows_('Announcements', readTable_('Announcements').filter(function (x) { return x.AnnID === a.AnnID; }));
+  return { ok: true };
+}
+function announcements_(a, u) {
+  const t = today_(), list = readTable_('Announcements').map(clean_).sort(function (x, y) { return x.CreatedAt < y.CreatedAt ? 1 : -1; });
+  if (u.role === 'admin' || u.role === 'manager') return list;
+  if (u.role !== 'parent' && u.role !== 'student') return [];
+  const s = readTable_('Students').find(function (x) { return x.StudentID === u.studentId; }) || {};
+  const mode = s.Mode === 'Online' ? 'Online' : 'Offline';
+  return list.filter(function (x) {
+    return (x.Audience === 'Both' || (x.Audience === 'Students' && u.role === 'student') || (x.Audience === 'Parents' && u.role === 'parent')) &&
+      (x.Mode === 'All' || x.Mode === mode) && (!x.CourseID || x.CourseID === s.CourseID) && (!x.LevelNo || String(x.LevelNo) === String(s.CurrentLevel)) &&
+      (!x.BatchID || x.BatchID === s.OnlineBatch) && (!x.StartDate || x.StartDate <= t) && (!x.EndDate || x.EndDate >= t);
+  });
+}
+
+/* ======================= LEADERBOARD (competition) ======================= */
+
+function rankList_(list, meId) {
+  const r = list.filter(function (x) { return x.score !== null; }).sort(function (a, b) { return b.score - a.score || (b.marksPct || 0) - (a.marksPct || 0); });
+  r.forEach(function (x, i) { x.Rank = i ? (x.score === r[i - 1].score ? r[i - 1].Rank : i + 1) : 1; });
+  const row = function (x) { return { Rank: x.Rank, StudentID: x.StudentID, Name: x.Name, Score: x.score, Marks: x.marksTotal + '/' + x.marksOutOf,
+    Attendance: x.attPct, Batch: x.BatchName, Mode: x.Mode, Me: x.StudentID === meId }; };
+  const me = r.find(function (x) { return x.StudentID === meId; });
+  return { count: r.length, top: r.slice(0, 10).map(row), me: me ? row(me) : null };
+}
+/** Staff: any course / level / mode / batch. Students & parents: their own level (and their online batch). */
+function leaderboard_(a, u) {
+  const c = ctx_(), active = c.students.filter(function (s) { return s.Status === 'Active'; });
+  if (u.role === 'parent' || u.role === 'student') {
+    const s = c.students.find(function (x) { return x.StudentID === u.studentId; }) || {};
+    const sums = active.filter(function (x) { return x.CourseID === s.CourseID && String(x.CurrentLevel) === String(s.CurrentLevel); }).map(function (x) { return summarize_(x, c); });
+    const lv = c.levelMap[s.CourseID + '|' + s.CurrentLevel] || {};
+    const out = { groups: [Object.assign({ title: ((c.courseMap[s.CourseID] || {}).Name || '') + ' · ' + (lv.Name || '') + ' (all students)' }, rankList_(sums, s.StudentID))] };
+    if (s.Mode === 'Online' && s.OnlineBatch) out.groups.push(Object.assign({ title: 'My online batch: ' + ((c.batchMap[s.OnlineBatch] || {}).Name || '') },
+      rankList_(sums.filter(function (x) { return x.OnlineBatch === s.OnlineBatch; }), s.StudentID)));
+    // the list shows first names only, to keep it friendly
+    out.groups.forEach(function (g) { g.top.forEach(function (x) { if (!x.Me) x.Name = String(x.Name).split(' ')[0] + ' ' + (String(x.Name).split(' ')[1] || '').charAt(0); }); });
+    return out;
+  }
+  const mineB = u.role === 'onlinetrainer' ? myBatchIds_(u) : null;
+  const sums = active.filter(function (x) {
+    return (!a.CourseID || x.CourseID === a.CourseID) && (!a.LevelNo || String(x.CurrentLevel) === String(a.LevelNo)) &&
+      (!a.Mode || (x.Mode || 'Offline') === a.Mode) && (!a.BatchID || x.OnlineBatch === a.BatchID) && (!mineB || mineB.indexOf(x.OnlineBatch) >= 0);
+  }).map(function (x) { return summarize_(x, c); });
+  const groups = {};
+  sums.forEach(function (x) { const k = x.Course + ' · ' + x.LevelName; (groups[k] = groups[k] || []).push(x); });
+  return { groups: Object.keys(groups).sort().map(function (k) {
+    const r = rankList_(groups[k], ''); r.title = k; r.all = groups[k].filter(function (x) { return x.score !== null; }).sort(function (p, q) { return q.score - p.score; })
+      .map(function (x, i) { return { Rank: i + 1, StudentID: x.StudentID, Name: x.Name, Score: x.score, Marks: x.marksTotal + '/' + x.marksOutOf, Attendance: x.attPct, Mode: x.Mode, Batch: x.BatchName }; });
+    return r;
+  }) };
+}
+
+/* ======================= WHO DID NOT COME ======================= */
+
+function absentees_(a, u) {
+  const from = isDate_(a.From) ? a.From : addDays_(today_(), -7), to = isDate_(a.To) ? a.To : today_();
+  const c = ctx_(), mineB = u.role === 'onlinetrainer' ? myBatchIds_(u) : null;
+  const came = {}; c.att.forEach(function (x) { if (x.Date >= from && x.Date <= to) came[x.StudentID] = (came[x.StudentID] || 0) + 1; });
+  const ojoin = {}; readTable_('OnlineAttendance').forEach(function (x) { if (x.Date >= from && x.Date <= to && x.Joined === 'Yes') ojoin[x.StudentID] = (ojoin[x.StudentID] || 0) + 1; });
+  const heldB = {}; readTable_('OnlineClasses').forEach(function (x) { if (x.Date >= from && x.Date <= to && x.Status !== 'Cancelled') heldB[x.BatchID] = (heldB[x.BatchID] || 0) + 1; });
+  const list = c.students.filter(function (s) {
+    if (s.Status !== 'Active') return false;
+    if (isDate_(s.JoinDate) && s.JoinDate > to) return false;
+    if (a.CourseID && s.CourseID !== a.CourseID) return false;
+    if (a.LevelNo && String(s.CurrentLevel) !== String(a.LevelNo)) return false;
+    const mode = s.Mode === 'Online' ? 'Online' : 'Offline';
+    if (a.Mode && a.Mode !== mode) return false;
+    if (mineB) return mode === 'Online' && mineB.indexOf(s.OnlineBatch) >= 0;
+    if (u.role === 'teacher') return mode === 'Offline';
+    return true;
+  });
+  const rows = [];
+  let attended = 0;
+  list.forEach(function (s) {
+    const online = s.Mode === 'Online', held = online ? (heldB[s.OnlineBatch] || 0) : null, got = online ? (ojoin[s.StudentID] || 0) : (came[s.StudentID] || 0);
+    const missed = online ? held - got : (got ? 0 : 1);
+    if (online && !held) { attended++; return; }   // no class held for this batch in the period
+    if (missed <= 0) { attended++; return; }
+    const sm = summarize_(s, c);
+    rows.push({ StudentID: s.StudentID, Name: s.Name, Mode: online ? 'Online' : 'Offline', Course: sm.Course, Level: sm.LevelName, Batch: sm.BatchName,
+      ParentName: s.ParentName, Phone1: s.ParentPhone1, Phone2: s.ParentPhone2, LastCame: sm.lastSeen, Missed: online ? missed + ' of ' + held + ' classes' : 'No class this period',
+      Streak: sm.absentStreak, Flag: sm.attFlag });
+  });
+  return { from: from, to: to, total: list.length, attended: attended, rows: rows.sort(byName_) };
+}
+
+/* ======================= LOGOS ======================= */
+
+/** Logos are small images stored right in Settings (keep them under ~35 KB: the app shrinks them before upload). */
+function saveLogo_(a) {
+  const key = a.kind === 'receipt' ? 'ReceiptLogo' : 'AppLogo';
+  const v = String(a.data || '');
+  if (v && !/^data:image\/(png|jpeg|webp|gif);base64,/.test(v)) throw new Error('Upload a PNG or JPG image');
+  if (v.length > 48000) throw new Error('Logo is too big. Use a smaller or simpler image.');
+  setSetting_(key, v);
+  return { ok: true };
+}
+
+/* ======================= PHOTO TEMPLATE ======================= */
+
+function setPhotoTemplate_(a) {
+  if (a.clear) { setSetting_('PhotoTemplateId', ''); return { ok: true }; }
+  if (!a.file || !a.file.data) throw new Error('Choose the template image (PNG with a transparent middle works best)');
+  const url = saveFile_({ data: a.file.data, mime: a.file.mime || 'image/png', name: 'Photo template ' + now_() + '.png' }, 'Templates');
+  setSetting_('PhotoTemplateId', fileId_(url));
+  return { ok: true };
+}
+function getPhotoTemplate_() {
+  const id = settings_().PhotoTemplateId;
+  if (!id) return null;
+  const b = DriveApp.getFileById(id).getBlob();
+  return { mime: b.getContentType(), data: Utilities.base64Encode(b.getBytes()) };
+}
+
+/* ======================= EXCEL EXPORT ======================= */
+
+function exportXlsx_(a) {
+  const ss = SpreadsheetApp.create(String(a.title || 'Export').slice(0, 90));
+  (a.sheets || []).forEach(function (sh, i) {
+    const s = i === 0 ? ss.getSheets()[0] : ss.insertSheet();
+    s.setName(String(sh.name || ('Sheet' + (i + 1))).slice(0, 90));
+    const rows = sh.rows || [];
+    if (!rows.length) return;
+    const w = Math.max.apply(null, rows.map(function (r) { return r.length; }));
+    const vals = rows.map(function (r) { const x = r.map(function (v) { return v === null || v === undefined ? '' : String(v); }); while (x.length < w) x.push(''); return x; });
+    const rg = s.getRange(1, 1, vals.length, w);
+    rg.setNumberFormat('@'); rg.setValues(vals);
+    s.getRange(1, 1, 1, w).setFontWeight('bold');
+    s.setFrozenRows(1);
+  });
+  SpreadsheetApp.flush();
+  const f = DriveApp.getFileById(ss.getId());
+  try { f.moveTo(folder_('Exports')); } catch (e) { }
+  try { f.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (e) { }
+  return { url: 'https://docs.google.com/spreadsheets/d/' + ss.getId() + '/export?format=xlsx', sheetUrl: ss.getUrl() };
+}
+
+/* ======================= DEMO DATA (optional) ======================= */
+
+/** Adds 2 sample courses, 2 trainers, 24 students and 10 weekends of classes. */
+function loadDemoData() {
+  CACHE_ = {};
+  const admin = { username: 'admin', role: 'admin', name: 'Administrator' };
+  const rob = saveCourse_({ Name: 'Robotics (demo)', Description: 'DEMO', LevelCount: 6, Months: 4 }).CourseID;
+  const dr = saveCourse_({ Name: 'Drone (demo)', Description: 'DEMO' }).CourseID;
+  ['Beginner', 'Intermediate', 'Advanced'].forEach(function (n, i) { saveLevel_({ CourseID: dr, LevelNo: i + 1, Name: n, Months: 3, Projects: 6, PPTs: 6 }); });
+  const rt = ['Intro to robots', 'Motors & wheels', 'Sensors', 'Line follower', 'Loops', 'Conditions', 'Obstacle avoider', 'Light sensor',
+    'Sound & buzzer', 'Mini project 1', 'Bluetooth control', 'Servo arm', 'Smart dustbin', 'Mini project 2', 'Revision', 'Test prep', 'Major test'];
+  const dt = ['Drone parts', 'Safety rules', 'Flight basics', 'Propellers & motors', 'Battery care', 'Hover practice', 'Simulator', 'Turns',
+    'Altitude hold', 'Mini mission', 'Revision', 'Test'];
+  readTable_('Levels').filter(function (l) { return l.CourseID === rob || l.CourseID === dr; }).forEach(function (l) {
+    const list = l.CourseID === rob ? rt : dt;
+    importCurriculum_({ LevelID: l.LevelID, text: list.map(function (t, i) { return (i + 1) + '\t' + t + '\tStudents can explain and build: ' + t.toLowerCase() + '\t[DEMO] ' + l.Name; }).join('\n') });
+  });
+  const t1 = createStaff_({ Name: 'Priya (demo)', Role: 'teacher', Courses: [rob] }).Username, t2 = createStaff_({ Name: 'Arun (demo)', Role: 'teacher' }).Username;
+  const m1 = createStaff_({ Name: 'Meena (demo)', Role: 'manager' }).Username, f1 = createStaff_({ Name: 'Fathima (demo)', Role: 'frontdesk' }).Username;
+  const b1 = createStaff_({ Name: 'Billing counter (demo)', Role: 'billing' }).Username;
+  [['STEM kit', 'Kit', 3500], ['Drone starter kit', 'Kit', 6000], ['Robotics level kit', 'Kit', 3500], ['Servo motor', 'Component', 450], ['Ultrasonic sensor', 'Component', 250],
+    ['Arduino Uno board', 'Component', 900], ['Li-po battery', 'Component', 1200], ['Institute T-shirt', 'Product', 400]].forEach(function (x) {
+    saveProduct_({ Name: x[0], Type: x[1], Price: x[2], Notes: 'DEMO' });
+  });
+  CACHE_ = {};
+  [[t1, '111111'], [t2, '222222'], [m1, '333333'], [f1, '444444'], [b1, '555555']].forEach(function (x) { const u = readTable_('Users').find(function (y) { return y.Username === x[0]; }); u.PIN = x[1]; updateObj_('Users', u); });
+  const names = ['Aarav Kumar', 'Diya Sharma', 'Vihaan Reddy', 'Ananya Iyer', 'Ishaan Nair', 'Saanvi Rao', 'Kabir Singh', 'Myra Patel',
+    'Reyansh Das', 'Aadhya Menon', 'Arjun Pillai', 'Kiara Joshi', 'Advik Gupta', 'Navya Krishnan', 'Rudra Bose', 'Ira Kapoor',
+    'Dhruv Mehta', 'Anika Shetty', 'Vivaan Jain', 'Pari Verma', 'Atharv Kulkarni', 'Siya Banerjee', 'Krish Malhotra', 'Tara Desai'];
+  const schools = ['DAV Public School', 'PSBB', 'Chettinad Vidyashram', 'Kendriya Vidyalaya', 'Velammal School'];
+  const today = today_();
+  const first = addDays_(wk_(today), -7 * 9), first0 = first;
+  const srcs = ['Walk-in', 'Meta Ads', 'Google Ads', 'Referral', 'Board', 'Referral', 'Call', 'DM', 'Meta Ads', 'Other branch'];
+  const occ = ['Engineer', 'Teacher', 'Doctor', 'Business', 'Accountant', 'Homemaker'];
+  names.forEach(function (n, i) {
+    const drone = i >= 18, first = n.split(' ')[0], last = n.split(' ')[1];
+    const start = i < 3 ? addMonths_(first0, -2) : first0, inst = i % 3 !== 0, src = i < 2 ? 'Walk-in' : srcs[i % srcs.length];
+    saveStudent_({ StudentID: 'R' + String(101 + i), Name: n, Grade: String(4 + (i % 6)), School: schools[i % 5],
+      DOB: (2016 - (i % 6)) + '-0' + (1 + i % 9) + '-1' + (i % 9), Email: first.toLowerCase() + '.parent@example.com',
+      FatherName: 'Mr. ' + ['Ravi', 'Suresh', 'Karthik', 'Vijay', 'Anand', 'Prakash'][i % 6] + ' ' + last, MotherName: 'Mrs. ' + ['Lakshmi', 'Priya', 'Divya', 'Meera', 'Kavitha', 'Uma'][i % 6] + ' ' + last,
+      FatherOccupation: occ[i % 6], MotherOccupation: occ[(i + 3) % 6], Address: (10 + i) + ', ' + ['Anna Nagar', 'Adyar', 'Velachery', 'T. Nagar', 'Tambaram'][i % 5] + ', Chennai',
+      Course: drone ? dr : rob, FromLevel: drone ? 1 : (i % 4 === 3 ? 4 : 1), ToLevel: drone ? 3 : 6,
+      AdmissionDate: addDays_(start, -5), JoinDate: start, LevelStartDate: start,
+      ClosedBy: i % 2 ? m1 : f1, Source: src, ReferredBy: src === 'Referral' ? 'R' + String(101 + (i % 3)) : '', SourceNote: src === 'Other branch' ? 'Velachery branch' : '',
+      ParentPhone1: '98400' + String(10000 + i * 137), ParentPhone2: i % 3 ? '' : '98410' + String(20000 + i * 211), Notes: 'DEMO',
+      Fee: { PlanType: inst ? 'Installment' : 'Full', Total: drone ? 30000 : 45000, AdmissionFee: 5000, Installments: inst ? (i % 2 ? 3 : 6) : 1,
+        CollectAdmission: true, Mode: ['Cash', 'UPI', 'Card'][i % 3] },
+      Kit: { Item: drone ? 'Drone starter kit' : 'Robotics level kit', Amount: drone ? 6000 : 3500, Provided: i % 5 ? 'Yes' : 'No', Collected: i % 4 ? (drone ? 6000 : 3500) : 0, Mode: 'UPI' },
+    }, admin);
+  });
+  // installment payments so far (some students are behind on purpose)
+  CACHE_ = {};
+  const fc = feeCtx_();
+  readTable_('Students').filter(function (s) { return s.Notes === 'DEMO'; }).forEach(function (s, i) {
+    const f = feeSchedule_(fc.plans[s.StudentID], s, fc.pays[s.StudentID] || [], today);
+    f.items.filter(function (it) { return it.Pending && it.Due && it.Due <= today; }).forEach(function (it, k) {
+      if (i % 4 === 1 && k > 0) return;              // behind on fees
+      addPayment_({ StudentID: s.StudentID, Amount: it.Pending, Mode: ['UPI', 'Cash', 'Bank transfer'][(i + k) % 3], Date: it.Due, Note: it.Label }, i % 2 ? { username: m1, name: 'Meena (demo)' } : { username: f1, name: 'Fathima (demo)' });
+    });
+  });
+  CACHE_ = {};
+  const studs = readTable_('Students').filter(function (s) { return s.Notes === 'DEMO'; });
+  studs.filter(function (s) { return s.StudentID === 'R123' || s.StudentID === 'R124'; }).forEach(function (s) { s.Status = 'Discontinued'; updateObj_('Students', s); });
+  const lv = {}; readTable_('Levels').forEach(function (l) { lv[l.CourseID + '|' + l.LevelNo] = l; });
+  const cur = groupBy_(readTable_('Curriculum'), 'LevelID');
+  const B = batches_(), sessions = [], att = [], prog = [], tasks = [], comments = [];
+  const ratings = ['Excellent', 'Good', 'Good', 'Average', 'Needs improvement'];
+  const day = {};
+  for (let w = 0; w < 10; w++) {
+    const ws = addDays_(first, 7 * w);
+    const sessFor = {};
+    studs.forEach(function (s, i) {
+      if (s.StudentID === 'R123' || s.StudentID === 'R124') { if (w > 4) return; }
+      if (s.StudentID === 'R105' && w >= 9) return;        // missed last weekend -> Not regular
+      if (s.StudentID === 'R108' && w >= 8) return;        // 2 weekends -> Take action
+      if (s.StudentID === 'R112' && w >= 7) return;        // 3 weekends -> Inactive
+      if ((i * 7 + w * 3) % 11 === 0) return;              // occasional absence
+      const bi = (i + w) % B.length, d = bi < 2 ? ws : addDays_(ws, 1);
+      if (d > today) return;
+      const teacher = (bi + w) % 2 ? t2 : t1, key = d + '|' + B[bi] + '|' + teacher;
+      if (!sessFor[key]) {
+        sessFor[key] = { SessionID: 'D-' + d.replace(/-/g, '') + '-' + bi + teacher, Date: d, Batch: B[bi], Teacher: teacher, Status: 'Completed', CreatedAt: d + ' 09:00', CompletedAt: d + ' 12:30' };
+        sessions.push(sessFor[key]);
+      }
+      const sid = sessFor[key].SessionID;
+      att.push({ SessionID: sid, Date: d, Batch: B[bi], StudentID: s.StudentID, Teacher: teacher, Timestamp: d + ' 09:10' });
+      const l = lv[s.CourseID + '|' + s.CurrentLevel];
+      day[s.StudentID] = (day[s.StudentID] || 0) + 1;
+      const c = (cur[l.LevelID] || [])[day[s.StudentID] - 1] || {};
+      const pending = w === 9 && i % 5 === 1;
+      if (!pending) {
+        const eid = 'DE' + uid_();
+        prog.push({ EntryID: eid, SessionID: sid, Date: d, Batch: B[bi], StudentID: s.StudentID, Teacher: teacher, CourseID: s.CourseID,
+          LevelNo: s.CurrentLevel, Day: c.Day || day[s.StudentID], Topic: c.Topic || 'Practice', Rating: ratings[(i + w) % 5],
+          Notes: '[DEMO] ' + ['Built the model quickly and helped a friend.', 'Understood the concept, needs more practice wiring.', 'Good focus today.', 'Was distracted; please revise at home.'][(i + w) % 4],
+          PhotoURL: 'https://drive.google.com/file/d/DEMO' + (i % 6) + '/view', Timestamp: d + ' 12:00' });
+        if (w === 8 && i % 4 === 0) comments.push({ CommentID: uid_(), EntryID: eid, StudentID: s.StudentID, ByUser: 'p' + s.StudentID.toLowerCase(), ByRole: 'parent',
+          ByName: 'Parent of ' + s.Name.split(' ')[0], Text: 'Thank you! He explained the project to us at home.', Timestamp: addDays_(d, 1) + ' 19:30' });
+      } else sessFor[key].Status = 'Open';
+      if (w % 2 === 0 && w < 9) {
+        const pj = { TaskID: uid_(), StudentID: s.StudentID, CourseID: s.CourseID, LevelNo: s.CurrentLevel, Type: 'Project', Topic: (c.Topic || 'Practice') + ' project',
+          AssignedDate: d, DueDate: addDays_(d, 7), Status: 'Completed', Reassigned: 'No', CompletedDate: addDays_(d, 7), Teacher: teacher, SessionID: sid };
+        if (i === 2 && w === 4) { pj.Reassigned = 'Yes'; pj.CompletedDate = addDays_(d, 14); }
+        if (i === 5 && w === 6) { pj.Status = 'Missed'; pj.Reassigned = 'Yes'; pj.CompletedDate = ''; }
+        tasks.push(pj);
+        if (pj.Status === 'Completed') {
+          const cd = addDays_(pj.CompletedDate, 7), done = cd <= today && i % 4 !== 1;
+          tasks.push({ TaskID: uid_(), StudentID: s.StudentID, CourseID: s.CourseID, LevelNo: s.CurrentLevel, Type: 'PPT', Topic: pj.Topic,
+            AssignedDate: pj.CompletedDate, DueDate: cd, Status: done ? 'Completed' : 'Assigned', Reassigned: 'No', CompletedDate: done ? cd : '',
+            Teacher: (i % 2) ? t1 : t2, FromTaskID: pj.TaskID });
+        }
+      }
+    });
+  }
+  // a few counter bills (components bought during the term)
+  const prods = readTable_('Products');
+  ['R104', 'R106', 'R109', 'R113', 'R117'].forEach(function (sid, i) {
+    const p1 = prods[3 + (i % 4)];
+    createBill_({ StudentID: sid, EnteredBy: i % 2 ? 'Priya (demo)' : 'Fathima (demo)', Mode: 'UPI',
+      Items: [{ ProductID: p1.ProductID, Qty: 1 + (i % 2), Collected: i === 2 ? 0 : p1.Price * (1 + (i % 2)), Provided: i === 4 ? 'No' : 'Yes', DueDate: i === 2 ? addDays_(today, -3) : '' }] },
+      { username: b1, role: 'billing', name: 'Billing counter (demo)' });
+  });
+  appendObjs_('Sessions', sessions); appendObjs_('Attendance', att); appendObjs_('Progress', prog);
+  appendObjs_('Tasks', tasks); appendObjs_('Comments', comments);
+  loadOnlineDemo_(rob, dr, admin);
+  Logger.log('Demo data added. Trainers ' + t1 + ' / 111111, ' + t2 + ' / 222222; manager ' + m1 + ' / 333333; front desk ' + f1 + ' / 444444; billing ' + b1 + ' / 555555. Student logins are in the Users sheet.');
+  return 'Demo data added';
+}
+
+/** Demo: modules + marks, MCQ tests, one online batch with an online tutor and 6 online students, announcements. */
+function loadOnlineDemo_(rob, dr, admin) {
+  CACHE_ = {};
+  const today = today_();
+  readTable_('Levels').filter(function (l) { return l.CourseID === rob || l.CourseID === dr; }).forEach(function (l) {
+    saveModules_({ LevelID: l.LevelID, Modules: l.CourseID === rob
+      ? [{ Name: 'Robot basics', Days: 4 }, { Name: 'Motion & loops', Days: 4 }, { Name: 'Sensors', Days: 5 }, { Name: 'Projects & test', Days: 4 }]
+      : [{ Name: 'Drone safety & parts', Days: 4 }, { Name: 'Flying basics', Days: 4 }, { Name: 'Missions', Days: 4 }] });
+  });
+  const L1 = levelRow_(rob, 1);
+  const topics = readTable_('Curriculum').filter(function (m) { return m.LevelID === L1.LevelID; });
+  const qtext = [];
+  topics.slice(0, 10).forEach(function (t) {
+    const d = t.Day, tp = t.Topic;
+    qtext.push(d + '\tWhich of these is the main idea of "' + tp + '"?\t' + tp + '\tCooking\tPainting\tSwimming\tA');
+    qtext.push(d + '\tWhat does a robot use to sense the world?\tWheels\tSensors\tPaint\tPaper\tB');
+    qtext.push(d + '\tWhat gives power to our robot?\tBattery\tWater\tSand\tWind only\tA');
+    qtext.push(d + '\tA loop in a program makes steps…\tStop\tRepeat\tDisappear\tPrint\tB');
+    qtext.push(d + '\tWhat should we do before switching on the robot?\tCheck the wiring\tShake it\tPour water\tNothing\tA');
+  });
+  importQuestions_({ LevelID: L1.LevelID, text: qtext.join('\n') });
+  const ot = createStaff_({ Name: 'Kavin (demo)', Role: 'onlinetrainer' }).Username;
+  CACHE_ = {};
+  const otu = readTable_('Users').find(function (x) { return x.Username === ot; }); otu.PIN = '666666'; updateObj_('Users', otu);
+  const bid = saveOnlineBatch_({ Name: 'Robotics L1 · Mon-Wed-Fri 6 pm (demo)', CourseID: rob, LevelNo: 1, Trainer: ot, Schedule: 'Mon, Wed, Fri · 6:00–7:00 pm',
+    MeetLink: 'https://meet.google.com/abc-defg-hij', Capacity: 10 }).BatchID;
+  const startD = addDays_(today, -24);
+  ['Tanvi Rao', 'Yash Menon', 'Nila Suresh', 'Aditya Bhat', 'Meher Kaur', 'Rohan Iyer'].forEach(function (n, i) {
+    saveStudent_({ StudentID: 'R' + (201 + i), Name: n, Grade: String(5 + (i % 4)), School: ['Online — Bengaluru', 'Online — Coimbatore', 'Online — Madurai'][i % 3],
+      Course: rob, FromLevel: 1, ToLevel: 3, Mode: 'Online', OnlineBatch: bid, AdmissionDate: addDays_(startD, -3), JoinDate: startD, LevelStartDate: startD,
+      ParentName: 'Parent of ' + n.split(' ')[0], FatherName: 'Mr. ' + n.split(' ')[1], ParentPhone1: '98450' + String(30000 + i * 173), ClosedBy: 'F001',
+      Source: ['Meta Ads', 'Google Ads', 'Referral'][i % 3], ReferredBy: i % 3 === 2 ? 'R101' : '', Notes: 'DEMO',
+      Fee: { PlanType: 'Installment', Total: 36000, AdmissionFee: 3000, Installments: 3, CollectAdmission: true, Mode: 'UPI' } }, admin);
+  });
+  CACHE_ = {};
+  // classes Mon/Wed/Fri in the last 3+ weeks
+  let d = startD, day = 1;
+  const cls = [], oatt = [];
+  while (d < today) {
+    const w = dow_(d);
+    if (w === 1 || w === 3 || w === 5) {
+      const cur = topics.find(function (t) { return Number(t.Day) === day; }) || {};
+      const id = 'OC-' + d.replace(/-/g, '') + '-DM' + day;
+      cls.push({ ClassID: id, BatchID: bid, Date: d, Day: day, Topic: cur.Topic || '', Trainer: ot, Status: 'Completed', CreatedAt: d + ' 18:00',
+        RecordingURL: 'https://drive.google.com/file/d/DEMOREC' + day + '/view', ExpiresOn: addDays_(d, 30) });
+      for (let i = 0; i < 6; i++) {
+        let j = (i * 3 + day) % 7 !== 0;
+        if (i === 3 && day >= 7) j = false;      // Aditya stopped joining
+        oatt.push({ ClassID: id, StudentID: 'R' + (201 + i), Date: d, Joined: j ? 'Yes' : 'No', Timestamp: d + ' 19:00' });
+      }
+      day++;
+    }
+    d = addDays_(d, 1);
+  }
+  appendObjs_('OnlineClasses', cls); appendObjs_('OnlineAttendance', oatt);
+  const att = [];
+  for (let i = 0; i < 6; i++) {
+    const upTo = [9, 6, 4, 2, 8, 5][i];
+    for (let k = 1; k <= upTo && k <= 10; k++) {
+      if (k % 3 === 0) att.push({ AttemptID: uid_(), StudentID: 'R' + (201 + i), LevelID: L1.LevelID, Day: k, Score: 3, Total: 5, Passed: 'No', Timestamp: today + ' 10:00' });
+      att.push({ AttemptID: uid_(), StudentID: 'R' + (201 + i), LevelID: L1.LevelID, Day: k, Score: 4 + ((i + k) % 2), Total: 5, Passed: 'Yes', Timestamp: today + ' 10:05' });
+    }
+  }
+  appendObjs_('Attempts', att);
+  // module marks for everyone in Robotics level 1 (modules 1 and 2)
+  const mods = readTable_('Modules').filter(function (m) { return m.LevelID === L1.LevelID; });
+  const marks = [];
+  readTable_('Students').filter(function (s) { return s.Notes === 'DEMO' && s.CourseID === rob && String(s.CurrentLevel) === '1'; }).forEach(function (s, i) {
+    mods.slice(0, 2).forEach(function (m, k) { marks.push({ MarkID: uid_(), StudentID: s.StudentID, ModuleID: m.ModuleID, Marks: 5 + ((i * 3 + k * 2) % 6), Remarks: '', By: 'admin', Date: today }); });
+  });
+  appendObjs_('Marks', marks);
+  const ann = [{ AnnID: uid_(), Title: '🏆 Robotics Expo on 20 December!', Body: 'Bring your best project. Top 3 in each level win medals. Parents are welcome.', Audience: 'Both', Mode: 'All',
+      CourseID: '', LevelNo: '', BatchID: '', StartDate: addDays_(today, -2), EndDate: '', CreatedBy: 'Demo', CreatedAt: today + ' 09:00', ImageURL: '' },
+    { AnnID: uid_(), Title: 'Online batch: extra doubt-clearing session', Body: 'Saturday 11 am on the usual Google Meet link. Watch Day 6 recording before that.', Audience: 'Students', Mode: 'Online',
+      CourseID: rob, LevelNo: '', BatchID: '', StartDate: addDays_(today, -1), EndDate: '', CreatedBy: 'Demo', CreatedAt: today + ' 10:00', ImageURL: '' }];
+  appendObjs_('Announcements', ann);
+}
+
+/** Removes only the demo courses, trainers and students and everything linked to them. */
+function clearDemoData() {
+  CACHE_ = {};
+  const ids = {};
+  readTable_('Students').forEach(function (s) { if (s.Notes === 'DEMO') ids[s.StudentID] = 1; });
+  ['Attendance', 'Progress', 'Tasks', 'LevelHistory', 'Comments', 'FeePlans', 'Payments', 'Purchases', 'Reminders', 'Marks', 'Attempts', 'OnlineAttendance', 'Users', 'Students'].forEach(function (n) {
+    deleteRows_(n, readTable_(n).filter(function (r) { return ids[r.StudentID]; }));
+  });
+  deleteRows_('Sessions', readTable_('Sessions').filter(function (r) { return r.SessionID.indexOf('D-') === 0; }));
+  const tr = readTable_('Users').filter(function (u) { return STAFF.indexOf(u.Role) >= 0 && u.Role !== 'admin' && /\(demo\)$/.test(u.Name); });
+  const trn = {}; tr.forEach(function (u) { trn[u.Username] = 1; });
+  deleteRows_('Sessions', readTable_('Sessions').filter(function (r) { return trn[r.Teacher]; }));
+  deleteRows_('Users', tr);
+  deleteRows_('Products', readTable_('Products').filter(function (p) { return p.Notes === 'DEMO'; }));
+  const ob = {}; readTable_('OnlineBatches').forEach(function (b) { if (/\(demo\)$/.test(b.Name)) ob[b.BatchID] = 1; });
+  deleteRows_('OnlineClasses', readTable_('OnlineClasses').filter(function (x) { return ob[x.BatchID]; }));
+  deleteRows_('OnlineBatches', readTable_('OnlineBatches').filter(function (x) { return ob[x.BatchID]; }));
+  deleteRows_('Announcements', readTable_('Announcements').filter(function (x) { return x.CreatedBy === 'Demo'; }));
+  readTable_('Courses').filter(function (c) { return c.Description === 'DEMO'; }).forEach(function (c) {
+    if (!readTable_('Students').some(function (s) { return s.CourseID === c.CourseID; })) deleteCourse_({ CourseID: c.CourseID });
+  });
+  return 'Demo data removed';
+}
