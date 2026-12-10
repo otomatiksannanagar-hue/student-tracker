@@ -1031,7 +1031,9 @@ async function vSettings() {
   <h3>Admissions & fees</h3>
   <div class="row">${f('Sources', 'How students join (comma separated)', 'e.g. Board,Walk-in,Google Ads,Meta Ads,Referral,Call,DM,Other branch')}</div>
   <div class="row">${f('PaymentModes', 'Payment modes (comma separated)')}${f('CountryCode', 'WhatsApp country code', '91 for India')}</div>
-  <h3>WhatsApp message templates</h3><p class="small muted">Words in {curly brackets} are filled in automatically: {parent} {student} {amount} {label} {due} {pending} {date} {receipt} {item} {weeks} {institute}</p>
+  <div class="row">${f('PaymentLink', 'Online payment link (optional)', 'Your Razorpay Payment Page or UPI link — added to fee reminders')}</div>
+  <p class="small muted">${S.boot.settings.RazorpayAPI ? '✅ Razorpay is connected: use “💳 Pay link” to send an exact-amount link to each parent. Paid links are recorded automatically.' : 'With the Razorpay keys added in Supabase (see guide), every student gets their own exact-amount link and payments are recorded automatically.'}</p>
+  <h3>WhatsApp message templates</h3><p class="small muted">Words in {curly brackets} are filled in automatically: {parent} {student} {amount} {label} {due} {pending} {date} {receipt} {item} {weeks} {institute} {paylink}</p>
   ${[['MsgFeeReminder', 'Fee reminder'], ['MsgReceipt', 'Payment receipt'], ['MsgPurchase', 'Kit / component payment'], ['MsgAbsent', 'Absence']].map(x => `<div class="row"><label>${x[1]}<textarea id="s_${x[0]}">${esc(s[x[0]])}</textarea></label></div>`).join('')}
   <p><button class="btn" onclick="saveSettings()">Save settings</button></p></div>
   <div class="card"><h3 style="margin-top:0">Online classes</h3><div class="row">${f('TestQuestions', 'Questions in each daily test')}${f('TestPassMark', 'Correct answers needed to unlock the next day')}
@@ -1251,10 +1253,38 @@ async function deleteStudent(id, name) {
 
 /* ============ FEES (admin, manager, front desk) ============ */
 const stateChip = st => `<span class="chip ${st === 'Fully paid' || st === 'Paid' ? 'ok' : st === 'Overdue' ? 'bad' : st === 'No fee plan' || st === 'On joining' || st === 'Upcoming' || st === 'On track' ? '' : 'warn'}">${esc(st)}</span>`;
-function feeMsg(r, next) {
+function feeMsg(r, next, link) {
   next = next || r.Next || {};
-  return fillMsg(S.boot.settings.Msg.FeeReminder, { parent: r.ParentName || 'Parent', student: r.Name, amount: Number(next.Amount || r.Pending).toLocaleString('en-IN'), label: next.Label || 'fee',
-    due: next.Due ? nice(next.Due) : 'the joining date', pending: Number(r.Pending).toLocaleString('en-IN'), institute: S.boot.settings.InstituteName });
+  link = link || S.boot.settings.PaymentLink || '';
+  let m = fillMsg(S.boot.settings.Msg.FeeReminder, { parent: r.ParentName || 'Parent', student: r.Name, amount: Number(next.Amount || r.Pending).toLocaleString('en-IN'), label: next.Label || 'fee',
+    due: next.Due ? nice(next.Due) : 'the joining date', pending: Number(r.Pending).toLocaleString('en-IN'), institute: S.boot.settings.InstituteName, paylink: link });
+  if (link && !m.includes(link)) m += ' Pay online: ' + link;
+  return m.replace(/\s*\{paylink\}/g, '');
+}
+/* Razorpay: make an exact-amount payment link for one student and send it on WhatsApp */
+const payBtn = (sid, purchaseId) => S.boot.settings.RazorpayAPI && (isSales() || ['teacher', 'billing'].includes(S.user.role))
+  ? ` <button class="btn sm" style="background:#0b72e7" onclick="payRemind('${esc(sid)}','${esc(purchaseId || '')}')">💳 Pay link</button>` : '';
+async function payRemind(sid, purchaseId) {
+  const amt = await ask('Amount for the online payment link (Rs).\nLeave empty to use the next due amount.', { input: '', yes: 'Make link' });
+  if (amt === null || amt === false || amt === undefined) return;
+  const r = await call('payLink', { StudentID: sid, Amount: amt, Towards: purchaseId ? 'Purchase' : 'Fee', PurchaseID: purchaseId || '' });
+  const st = r.student, next = { Amount: r.amount, Label: r.label, Due: r.next && r.next.Label === r.label ? r.next.Due : '' };
+  const msg = purchaseId ? fillMsg(S.boot.settings.Msg.Purchase, { parent: st.ParentName || 'Parent', student: st.Name, item: r.label, amount: Number(r.amount).toLocaleString('en-IN'), institute: S.boot.settings.InstituteName }) + ' Pay online: ' + r.url
+    : feeMsg({ Name: st.Name, ParentName: st.ParentName, Pending: r.pending }, next, r.url);
+  showModal(`<h3>💳 Payment link for ${esc(st.Name)}</h3>
+   <p><b>${rs(r.amount)}</b> · ${esc(r.label)}${r.reused ? ' <span class="chip">same link as before</span>' : ''}</p>
+   <p><input value="${esc(r.url)}" readonly onclick="this.select()"></p>
+   <p class="small muted">When the parent pays, the payment and receipt are added automatically (if the Razorpay webhook is set up). Otherwise add the payment yourself after checking Razorpay.</p>
+   <div class="card" style="white-space:pre-line">${esc(msg)}</div>
+   <p>${waBoth(st.StudentID, st.Phone1, st.Phone2, msg, 'Fee reminder + pay link')} <button class="btn sec sm" onclick="closeModal()">Close</button></p>`);
+}
+async function vPayLinks() {
+  const rows = await call('payLinks');
+  showModal(`<h3>💳 Online payment links</h3><p class="small muted">Paid links are added to Payments automatically, with mode “Razorpay”.</p>
+   ${tbl(rows, [[x => esc(String(x.CreatedAt).slice(0, 16)), 'Made'], [x => '<b>' + esc(x.Name) + '</b><br><span class="small muted">' + esc(x.StudentID) + '</span>', 'Student'], [x => esc(x.Label), 'For'],
+     [x => moneyCell(x.Amount), 'Amount'], [x => x.Status === 'Paid' ? '<span class="chip ok">Paid ' + esc(String(x.PaidAt).slice(0, 10)) + '</span>' : '<span class="chip warn">' + esc(x.Status) + '</span>', 'Status'],
+     [x => `<a href="${esc(x.ShortURL)}" target="_blank" class="small">${esc(x.ShortURL)}</a>`, 'Link']], 'No payment links yet.')}
+   <p><button class="btn sec" onclick="closeModal()">Close</button></p>`);
 }
 async function vFees() {
   const rows = await call('feeOverview'); S.cache.fees = rows;
@@ -1278,13 +1308,13 @@ function drawFees() {
   const rows = S.cache.fees.filter(r => modeOk(r) && (!q || (r.StudentID + ' ' + r.Name + ' ' + r.Phone1 + ' ' + r.Phone2).toLowerCase().includes(q)) && (!st || r.Status === st) &&
     (!cb || r.ClosedBy === cb) && (!src || r.Source === src) && (!fs || (fs === 'nojoin' ? !r.JoinDate : fs === 'items' ? r.ItemsPending > 0 : r.State === fs)));
   S.cache.fshown = rows;
-  $('#flist').innerHTML = `<div class="flexsp"><span class="muted small">${rows.length} students</span><button class="btn sec sm" onclick="feesXlsx()">⬇ Excel</button></div>
+  $('#flist').innerHTML = `<div class="flexsp"><span class="muted small">${rows.length} students</span><span>${S.boot.settings.RazorpayAPI ? '<button class="btn sec sm" onclick="vPayLinks()">💳 Online payments</button> ' : ''}<button class="btn sec sm" onclick="feesXlsx()">⬇ Excel</button></span></div>
   ${tbl(rows, [[r => `<b>${esc(r.StudentID)}</b>`, 'Roll'], [r => `<a href="#" onclick="feeModal('${esc(r.StudentID)}');return false"><b>${esc(r.Name)}</b></a><br><span class="muted small">${esc(r.ParentName)} · ${esc(r.Phone1)}</span>`, 'Student'],
     [r => (r.StudentMode === 'Online' ? '🎥 ' : '🏫 ') + esc(r.Course) + '<br><span class="small muted">' + esc(r.Level) + '</span>', 'Course'], [r => esc(r.ClosedByName) + '<br><span class="small muted">' + esc(r.Source) + '</span>', 'Closed by · source'],
     [r => moneyCell(r.Total), 'Total'], [r => moneyCell(r.Paid), 'Paid'], [r => moneyCell(r.Pending), 'Pending'],
     [r => r.Next ? esc(r.Next.Label) + '<br><span class="small">' + (r.Next.Due ? nice(r.Next.Due) : 'on joining') + ' · ' + rs(r.Next.Amount) + '</span>' : '—', 'Next due'],
     [r => stateChip(r.State) + (r.ItemsPending ? `<span class="chip warn">kit/comp ${rs(r.ItemsPending)}</span>` : '') + (!r.JoinDate && r.Status === 'Active' ? '<span class="chip">not joined</span>' : ''), 'Status'],
-    [r => (r.Pending ? waBtn(r.StudentID, r.Phone1, feeMsg(r), 'Fee reminder', '💬') : '') + ` <button class="btn sec sm" onclick="feeModal('${esc(r.StudentID)}')">Open</button>`, '']], 'No students found.')}`;
+    [r => (r.Pending ? waBtn(r.StudentID, r.Phone1, feeMsg(r), 'Fee reminder', '💬') + payBtn(r.StudentID) : '') + ` <button class="btn sec sm" onclick="feeModal('${esc(r.StudentID)}')">Open</button>`, '']], 'No students found.')}`;
 }
 function feesXlsx() {
   excel('Fees ' + today(), [{ name: 'Fees', rows: toRows(S.cache.fshown, [['StudentID', 'Roll no'], ['Name', 'Name'], ['StudentMode', 'Offline / online'], ['Status', 'Status'], ['ParentName', 'Parent'], ['Phone1', 'Phone 1'], ['Phone2', 'Phone 2'],
@@ -1314,7 +1344,7 @@ async function feeModal(id) {
   ${f.hasPlan ? `<div class="grid"><div class="stat"><b>${rs(f.total)}</b><span>${f.PlanType === 'Installment' ? f.Installments + ' installments' : 'Full payment'}</span></div>
     <div class="stat ok"><b>${rs(f.paid)}</b><span>Paid</span></div><div class="stat warn"><b>${rs(f.pending)}</b><span>Pending</span></div><div class="stat ${f.overdue ? 'bad' : ''}"><b>${rs(f.overdue)}</b><span>Overdue</span></div></div>
    ${tbl(f.items, [['Label', 'Payment'], [x => x.Due ? nice(x.Due) : 'on joining', 'Due'], [x => moneyCell(x.Amount), 'Amount'], [x => moneyCell(x.Paid), 'Paid'], [x => moneyCell(x.Pending), 'Pending'], [x => stateChip(x.Status), 'Status']])}
-   ${sales && f.next ? `<p class="noprint">${waBoth(s.StudentID, s.ParentPhone1, s.ParentPhone2, feeMsg(Object.assign({ Name: s.Name, ParentName: s.ParentName, Pending: f.pending }), f.next), 'Fee reminder')}</p>` : ''}`
+   ${sales && f.next ? `<p class="noprint">${waBoth(s.StudentID, s.ParentPhone1, s.ParentPhone2, feeMsg(Object.assign({ Name: s.Name, ParentName: s.ParentName, Pending: f.pending }), f.next), 'Fee reminder')}${payBtn(s.StudentID)}</p>` : ''}`
    : `<p class="muted">No fee plan yet.${sales ? ' Click “Add fee plan”.' : ''}</p>`}
   <h3>Kits & components</h3>
   ${tbl(d.purchases, [['Type', 'Type'], [p => esc(p.Item) + (p.BillNo ? `<br><a href="#" class="small" onclick="billModal(S.cache.fd.bills.find(b=>b.BillNo==='${p.BillNo}'));return false">${p.BillNo}</a>` : '') + (p.EnteredBy ? '<br><span class="small muted">by ' + esc(p.EnteredBy) + '</span>' : ''), 'Item'], [p => moneyCell(p.Amount), 'Amount'], [p => moneyCell(p.Paid), 'Paid'], [p => stateChip(p.PayStatus === 'Paid' ? 'Paid' : p.PayStatus === 'Part paid' ? 'Part paid' : 'Not paid'), 'Payment'],
@@ -1404,8 +1434,8 @@ async function vReminders() {
   const who = r => `<b>${esc(r.Name)}</b> <span class="muted small">${esc(r.StudentID)}</span><br><span class="small">${esc(r.ParentName)} · ${esc(r.Phone1)}</span>`;
   main(`<h2>Reminders</h2>${modeSwitch('vReminders')}
   <p class="muted">Tap 💬 to open WhatsApp with the message already written; just press send. Each tap is saved in the student's message history. You can change the message wording in Settings.</p>
-  ${sec('🔴 Fee overdue', rows.filter(r => r.Overdue > 0).sort((a, b) => b.Overdue - a.Overdue), [[who, 'Student'], [r => moneyCell(r.Overdue), 'Overdue'], [r => r.Next ? esc(r.Next.Label) + '<br><span class="small">' + nice(r.Next.Due) + '</span>' : '', 'Since'], [last, 'Reminder'], [r => waBoth(r.StudentID, r.Phone1, r.Phone2, feeMsg(r), 'Fee reminder') + ` <button class="btn sec sm" onclick="feeModal('${esc(r.StudentID)}')">Open</button>`, '']], 'No overdue fees 🎉')}
-  ${sec('🟠 Fee due in the next 7 days', rows.filter(r => !r.Overdue && r.State === 'Due soon'), [[who, 'Student'], [r => moneyCell(r.Next.Amount), 'Amount'], [r => esc(r.Next.Label) + '<br><span class="small">' + nice(r.Next.Due) + '</span>', 'Due'], [last, 'Reminder'], [r => waBoth(r.StudentID, r.Phone1, r.Phone2, feeMsg(r), 'Fee reminder'), '']], 'Nothing due this week.')}
+  ${sec('🔴 Fee overdue', rows.filter(r => r.Overdue > 0).sort((a, b) => b.Overdue - a.Overdue), [[who, 'Student'], [r => moneyCell(r.Overdue), 'Overdue'], [r => r.Next ? esc(r.Next.Label) + '<br><span class="small">' + nice(r.Next.Due) + '</span>' : '', 'Since'], [last, 'Reminder'], [r => waBoth(r.StudentID, r.Phone1, r.Phone2, feeMsg(r), 'Fee reminder') + payBtn(r.StudentID) + ` <button class="btn sec sm" onclick="feeModal('${esc(r.StudentID)}')">Open</button>`, '']], 'No overdue fees 🎉')}
+  ${sec('🟠 Fee due in the next 7 days', rows.filter(r => !r.Overdue && r.State === 'Due soon'), [[who, 'Student'], [r => moneyCell(r.Next.Amount), 'Amount'], [r => esc(r.Next.Label) + '<br><span class="small">' + nice(r.Next.Due) + '</span>', 'Due'], [last, 'Reminder'], [r => waBoth(r.StudentID, r.Phone1, r.Phone2, feeMsg(r), 'Fee reminder') + payBtn(r.StudentID), '']], 'Nothing due this week.')}
   ${sec('🧰 Kit / component payment pending', rows.filter(r => r.ItemsPending > 0), [[who, 'Student'], [r => moneyCell(r.ItemsPending), 'Pending'], [last, 'Reminder'], [r => waBoth(r.StudentID, r.Phone1, r.Phone2, fillMsg(S.boot.settings.Msg.Purchase, Object.assign({ item: 'kit / component', amount: Number(r.ItemsPending).toLocaleString('en-IN'), pending: Number(r.ItemsPending).toLocaleString('en-IN') }, base(r))), 'Kit reminder') + ` <button class="btn sec sm" onclick="feeModal('${esc(r.StudentID)}')">Open</button>`, '']], 'No kit dues.')}
   ${sec('🕓 Admitted but not joined yet', rows.filter(r => !r.JoinDate), [[who, 'Student'], [r => nice(r.AdmissionDate), 'Admitted'], [r => esc(r.ClosedByName), 'Closed by'], [r => waBoth(r.StudentID, r.Phone1, r.Phone2, `Dear ${r.ParentName || 'Parent'}, we are excited to welcome ${r.Name} to ${S.boot.settings.InstituteName}! Classes are on Saturdays and Sundays. Please let us know which batch suits you for the first class.`, 'Joining reminder'), '']], 'Everyone has joined.')}
   ${isMgmt() ? sec('📵 Absent students', abs.sort((a, b) => b.absentStreak - a.absentStreak), [[s => `<b>${esc(s.Name)}</b> <span class="muted small">${esc(s.StudentID)}</span><br><span class="small">${esc(s.ParentName)} · ${esc(s.Phone1)}</span>`, 'Student'], [s => chips([s.attFlag]), 'Status'], [s => s.absentStreak + ' weekend(s)', 'Missed'], [s => nice(s.lastSeen), 'Last came'], [s => waBoth(s.StudentID, s.Phone1, s.Phone2, absentMsg(s), 'Absence') + (s.attFlag === 'Inactive' ? ` <button class="btn bad sm" onclick="setStatus('${esc(s.StudentID)}','Discontinued')">Discontinue</button>` : ''), '']], 'Everyone is attending 🎉') : ''}`);
@@ -1753,7 +1783,7 @@ function recList(cat, kind) {
     rows = r.tuition.filter(x => (kind === 'pending' || x.Overdue > 0) && modeOk(x)).sort((a, b) => b.Overdue - a.Overdue);
     cols = [[x => `<a href="#" onclick="feeModal('${esc(x.StudentID)}');return false"><b>${esc(x.Name)}</b></a> <span class="muted small">${esc(x.StudentID)}</span><br><span class="small">${esc(x.ParentName)} · ${esc(x.Phone1)}</span>`, 'Student'],
       [x => moneyCell(x.Pending), 'Pending'], [x => x.Overdue ? `<span class="chip bad">${rs(x.Overdue)}</span>` : '—', 'Due crossed'], [x => x.Next ? esc(x.Next.Label) + '<br><span class="small">' + (x.Next.Due ? nice(x.Next.Due) : 'on joining') + '</span>' : '', 'Next due'],
-      [x => waBoth(x.StudentID, x.Phone1, x.Phone2, feeMsg(x), 'Fee reminder'), '']];
+      [x => waBoth(x.StudentID, x.Phone1, x.Phone2, feeMsg(x), 'Fee reminder') + payBtn(x.StudentID), '']];
     S.cache.recx = toRows(rows, [['StudentID', 'Roll no'], ['Name', 'Student'], ['Phone1', 'Phone'], ['Pending', 'Pending'], ['Overdue', 'Due crossed'], [x => x.Next ? x.Next.Label : '', 'Next'], [x => x.Next ? x.Next.Due : '', 'Next due date']]);
   } else {
     rows = r.items.filter(i => i.Type === cat && modeOk(i) && (kind === 'pending' ? i.Pending > 0 : kind === 'overdue' ? i.Overdue : i.Provided !== 'Yes')).sort((a, b) => (a.Due || '').localeCompare(b.Due || ''));
