@@ -193,7 +193,7 @@ function createDispatcher({ db, storage, env, makeApp }) {
     ready = true;
   }
 
-  const roleOf = async (token) => { const s = await db.transaction((tx) => db.getSession(tx, token), false); return s ? JSON.parse(s) : null; };
+  const roleOf = async (token) => { const s = await db.transaction((tx) => db.getSession(tx, token), false); if (!s) return null; const u = JSON.parse(s); if (u.role === 'superadmin') { u.role = 'admin'; u.superadmin = true; } return u; };
 
   /* WhatsApp Cloud API (optional). Needs WA_TOKEN, WA_PHONE_ID and an approved template (WA_TEMPLATE, 2 text variables: institute, message). */
   const waOn = () => !!(env.WA_TOKEN && env.WA_PHONE_ID);
@@ -212,20 +212,159 @@ function createDispatcher({ db, storage, env, makeApp }) {
     return j;
   }
 
-  /** Night job: delete old recordings and (if WhatsApp API is set up and AUTO_REMINDERS=yes) send fee reminders. */
+  /* Razorpay Payment Links (optional). Needs RAZORPAY_KEY_ID + RAZORPAY_KEY_SECRET; RAZORPAY_WEBHOOK_SECRET marks payments as paid automatically. */
+  const rzpOn = () => !!(env.RAZORPAY_KEY_ID && env.RAZORPAY_KEY_SECRET);
+  const phoneE164 = (p) => { let t = String(p || '').replace(/\D/g, ''); if (t.length === 11 && t[0] === '0') t = t.slice(1); if (t.length === 10) t = (env.COUNTRY_CODE || '91') + t; return t ? '+' + t : ''; };
+  async function makePayLink(a, by) {
+    const prep = await run('paylink-prep', (app) => app.payLinkPrep_(a));
+    if (prep.existing && prep.existing.ShortURL) return Object.assign({ url: prep.existing.ShortURL, reused: true }, prep);
+    const linkId = 'PL' + crypto.randomUUID().replace(/-/g, '').slice(0, 14).toUpperCase();
+    const customer = { name: String(prep.student.ParentName || prep.student.Name).slice(0, 60) };
+    const ph = phoneE164(prep.student.Phone1); if (ph) customer.contact = ph;
+    if (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(prep.student.Email)) customer.email = prep.student.Email;
+    const body = { amount: Math.round(prep.amount * 100), currency: 'INR', accept_partial: false, reference_id: linkId,
+      description: (prep.institute + ' – ' + prep.student.Name + ' – ' + prep.label).slice(0, 2048), customer,
+      notify: { sms: false, email: false }, reminder_enable: false, notes: { StudentID: prep.student.StudentID, LinkID: linkId },
+      expire_by: Math.floor(Date.now() / 1000) + 30 * 86400 };
+    const res = await fetch('https://api.razorpay.com/v1/payment_links', { method: 'POST',
+      headers: { Authorization: 'Basic ' + btoa(env.RAZORPAY_KEY_ID + ':' + env.RAZORPAY_KEY_SECRET), 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok || !j.short_url) throw new Error('Razorpay: ' + ((j.error && j.error.description) || res.status));
+    await run('paylink-save', (app) => app.savePayLink_({ LinkID: linkId, RzpID: j.id, StudentID: prep.student.StudentID, Amount: prep.amount, Towards: prep.towards,
+      PurchaseID: prep.purchaseId, Label: prep.label, ShortURL: j.short_url, CreatedBy: by || '', LateFee: prep.late || 0 }), { write: true });
+    return Object.assign({ url: j.short_url, reused: false }, prep);
+  }
+  async function hmacHex(secret, text) {
+    const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    const sig = await crypto.subtle.sign('HMAC', k, new TextEncoder().encode(text));
+    return Array.from(new Uint8Array(sig)).map((b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  /** Razorpay calls this when a link is paid: the payment is recorded and a receipt number is made. */
+  async function razorpayWebhook(raw, signature) {
+    if (!env.RAZORPAY_WEBHOOK_SECRET) throw new Error('Webhook secret not set');
+    const expected = await hmacHex(env.RAZORPAY_WEBHOOK_SECRET, raw);
+    if (!signature || expected.length !== String(signature).length || expected !== String(signature)) throw new Error('Bad signature');
+    const ev = JSON.parse(raw);
+    if (ev.event !== 'payment_link.paid') return { ignored: ev.event };
+    const pl = (ev.payload && ev.payload.payment_link && ev.payload.payment_link.entity) || {};
+    const pay = (ev.payload && ev.payload.payment && ev.payload.payment.entity) || {};
+    const amount = (Number(pl.amount_paid) || Number(pay.amount) || 0) / 100;
+    return run('rzp-paid', (app) => app.recordOnlinePayment_({ LinkID: pl.reference_id, RzpID: pl.id, PaymentID: pay.id, Amount: amount }), { write: true });
+  }
+
+  /* Google Drive for class recordings (optional). Needs GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN (scope drive.file). */
+  const driveOn = () => !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET && env.GOOGLE_REFRESH_TOKEN);
+  let gTok = null;
+  async function gToken() {
+    if (gTok && gTok.exp > Date.now() + 60000) return gTok.t;
+    const res = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET, refresh_token: env.GOOGLE_REFRESH_TOKEN, grant_type: 'refresh_token' }) });
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok || !j.access_token) throw new Error('Google sign-in failed: ' + (j.error_description || j.error || res.status) + '. Check the Google secrets in Supabase.');
+    gTok = { t: j.access_token, exp: Date.now() + (Number(j.expires_in) || 3000) * 1000 };
+    return gTok.t;
+  }
+  async function gApi(path, opt = {}) {
+    const t = await gToken();
+    const res = await fetch('https://www.googleapis.com/drive/v3/' + path, Object.assign({}, opt, { headers: Object.assign({ Authorization: 'Bearer ' + t }, opt.json ? { 'Content-Type': 'application/json' } : {}, opt.headers || {}),
+      body: opt.json ? JSON.stringify(opt.json) : opt.body }));
+    if (res.status === 204) return {};
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok) { const e = new Error('Google Drive: ' + ((j.error && j.error.message) || res.status)); e.status = res.status; throw e; }
+    return j;
+  }
+  const FOLDER = 'application/vnd.google-apps.folder';
+  const qs = (v) => String(v).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+  async function driveFolder(name, parent) {
+    const q = "name='" + qs(name) + "' and mimeType='" + FOLDER + "' and trashed=false" + (parent ? " and '" + parent + "' in parents" : '');
+    const l = await gApi('files?fields=files(id)&q=' + encodeURIComponent(q));
+    if (l.files && l.files.length) return l.files[0].id;
+    return (await gApi('files?fields=id', { method: 'POST', json: Object.assign({ name, mimeType: FOLDER }, parent ? { parents: [parent] } : {}) })).id;
+  }
+  async function driveRoot(prep) {
+    if (prep.root) { try { const f = await gApi('files/' + prep.root + '?fields=id,trashed'); if (!f.trashed) return prep.root; } catch (e) { if (e.status !== 404) throw e; } }
+    const id = await driveFolder(prep.rootName, '');
+    await run('drive-root', (app) => app.setSetting_('DriveRecFolder', id), { write: true });
+    return id;
+  }
+  async function driveStart(a, u) {
+    const prep = await run('drive-prep', (app) => app.drivePrep_(a, u));
+    const origin = String(a.Origin || '').replace(/[/]+$/, '');
+    if (!/^https?:[/][/][^/]+$/.test(origin)) throw new Error('Bad page address');
+    const root = await driveRoot(prep), sub = await driveFolder(prep.folder, root);
+    const ext = (String(a.Name || '').match(/\.(\w{2,5})$/) || ['', 'mp4'])[1];
+    const res = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id', { method: 'POST',
+      headers: { Authorization: 'Bearer ' + await gToken(), 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': a.Mime || 'video/mp4',
+        'X-Upload-Content-Length': String(Number(a.Size) || 0), Origin: origin },
+      body: JSON.stringify({ name: (prep.file + '.' + ext).slice(0, 200), parents: [sub] }) });
+    const loc = res.headers.get('location');
+    if (!res.ok || !loc) { const j = await res.json().catch(() => ({})); throw new Error('Google Drive: ' + ((j.error && j.error.message) || res.status)); }
+    return { uploadUrl: loc, folder: prep.folder };
+  }
+  async function driveDone(a, u, token) {
+    const prep = await run('drive-prep', (app) => app.drivePrep_(a, u));
+    const id = String(a.FileId || '');
+    if (!/^[\w-]{10,}$/.test(id)) throw new Error('Bad file id');
+    await gApi('files/' + id + '/permissions?fields=id', { method: 'POST', json: { role: 'reader', type: 'anyone' } });
+    const f = await gApi('files/' + id + '?fields=id,webViewLink');
+    await run('api-saveOnlineClass', (app) => app.api(token, 'saveOnlineClass', { ClassID: a.ClassID, DriveFileId: id, RecordingURL: f.webViewLink }), { write: true, token });
+    const old = String(prep.old || '');
+    if (/^gdrive:/.test(old) && old.slice(7) !== id) { try { await gApi('files/' + old.slice(7), { method: 'DELETE' }); } catch (e) { /* already gone */ } }
+    return { url: f.webViewLink, folder: prep.folder };
+  }
+  /** Nightly: deletes recordings past their date, plus anything older than RecordingDays left in the recordings folder. */
+  async function driveClean(ids) {
+    if (!driveOn()) return null;
+    const out = { deleted: 0 };
+    for (const id of ids || []) { try { await gApi('files/' + id, { method: 'DELETE' }); out.deleted++; } catch (e) { if (e.status !== 404) console.log('drive delete', id, e.message); } }
+    const st = await run('settings', (app) => app.settings_());
+    if (!st.DriveRecFolder) return out;
+    const days = Math.max(1, parseInt(st.RecordingDays, 10) || 30);
+    const cutoff = new Date(Date.now() - (days + 1) * 86400000).toISOString();
+    const subs = await gApi('files?pageSize=1000&fields=files(id,createdTime)&q=' + encodeURIComponent("'" + st.DriveRecFolder + "' in parents and mimeType='" + FOLDER + "' and trashed=false"));
+    for (const fo of subs.files || []) {
+      const old = await gApi('files?pageSize=1000&fields=files(id)&q=' + encodeURIComponent("'" + fo.id + "' in parents and trashed=false and createdTime < '" + cutoff + "'"));
+      for (const f of old.files || []) { try { await gApi('files/' + f.id, { method: 'DELETE' }); out.deleted++; } catch (e) { /* skip */ } }
+      if (fo.createdTime < cutoff) {
+        const left = await gApi('files?pageSize=1&fields=files(id)&q=' + encodeURIComponent("'" + fo.id + "' in parents and trashed=false"));
+        if (!(left.files || []).length) { try { await gApi('files/' + fo.id, { method: 'DELETE' }); } catch (e) { /* skip */ } }
+      }
+    }
+    return out;
+  }
+
+  const autoOn = () => String(env.AUTO_REMINDERS || '').toLowerCase() === 'yes';
+  /** Which days get an automatic reminder: the chosen days before the due date (0 = due day), then every `repeat` days after it until paid. */
+  function remindToday(daysTo, sentToday, before, repeat) {
+    if (sentToday) return false;
+    if (daysTo >= 0) return before.indexOf(daysTo) >= 0;
+    return (-daysTo) % repeat === 0;
+  }
+  const niceDate = (d) => { const x = new Date(d + 'T00:00:00Z'); return isNaN(x) ? d : x.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }); };
+  /** Daily job: delete old recordings and (if WhatsApp API is set up and AUTO_REMINDERS=yes) send fee reminders. */
   async function nightly() {
     const out = { recordings: await run('cron-clean', (app) => app.cleanupRecordings(), { write: true }) };
-    if (waOn() && String(env.AUTO_REMINDERS || '').toLowerCase() === 'yes') {
+    try { out.drive = await driveClean(out.recordings && out.recordings.drive); } catch (e) { console.log('drive clean', e.message); out.drive = { error: e.message }; }
+    try { out.lateFees = (await run('cron-latefees', (app) => app.applyLateFees_(), { write: true })).added; } catch (e) { console.log('late fees', e.message); }
+    if (waOn() && autoOn()) {
       const data = await run('cron-fees', (app) => ({ rows: app.feeOverview_(), st: app.settings_(), today: app.today_() }));
+      const before = String(data.st.ReminderDaysBefore || '3,1,0').split(',').map((x) => parseInt(x, 10)).filter((x) => x >= 0);
+      const repeat = Math.max(1, parseInt(data.st.ReminderRepeatDays, 10) || 2);
       const sent = [];
       for (const r of data.rows) {
-        if (r.Status !== 'Active' || !r.Pending || !r.Next || !r.Phone1) continue;
+        if (r.Status !== 'Active' || !r.Pending || !r.Next || !r.Next.Due || !r.Phone1) continue;
         const due = r.Next.Due, last = (r.LastReminder || '').slice(0, 10);
-        const daysTo = due ? Math.round((new Date(due) - new Date(data.today)) / 86400000) : null;
-        const lastAgo = last ? Math.round((new Date(data.today) - new Date(last)) / 86400000) : 999;
-        if (!(daysTo === 3 || (daysTo !== null && daysTo < 0 && lastAgo >= 7))) continue;
-        const msg = String(data.st.MsgFeeReminder || '').replace(/\{(\w+)\}/g, (m, k) => ({ parent: r.ParentName || 'Parent', student: r.Name, amount: Number(r.Next.Amount).toLocaleString('en-IN'),
-          label: r.Next.Label, due: due, pending: Number(r.Pending).toLocaleString('en-IN'), institute: data.st.InstituteName })[k] ?? m);
+        const daysTo = Math.round((new Date(due) - new Date(data.today)) / 86400000);
+        if (!remindToday(daysTo, last === data.today, before, repeat)) continue;
+        let link = data.st.PaymentLink || '';
+        if (rzpOn()) { try { link = (await makePayLink({ StudentID: r.StudentID, Amount: r.Next.Amount, Label: r.Next.Label }, 'auto')).url; } catch (e) { console.log('pay link failed', r.StudentID, e.message); } }
+        const tpl = daysTo < 0 && data.st.MsgFeeOverdue ? data.st.MsgFeeOverdue : data.st.MsgFeeReminder;
+        let msg = String(tpl || '').replace(/\{(\w+)\}/g, (m, k) => ({ parent: r.ParentName || 'Parent', student: r.Name, amount: Number(r.Next.Amount).toLocaleString('en-IN'),
+          label: r.Next.Label, due: niceDate(due), pending: Number(r.Pending).toLocaleString('en-IN'), institute: data.st.InstituteName, paylink: link,
+          when: daysTo > 1 ? 'is due in ' + daysTo + ' days, on ' + niceDate(due) : daysTo === 1 ? 'is due tomorrow, ' + niceDate(due) : daysTo === 0 ? 'is due today, ' + niceDate(due) : 'was due on ' + niceDate(due) + ' and is overdue by ' + (-daysTo) + ' day' + (daysTo === -1 ? '' : 's'),
+          latefee: r.LateFee ? 'Late fee: Rs. ' + Number(r.LateFee).toLocaleString('en-IN') + '. ' : '' })[k] ?? m);
+        msg = msg.replace(/\s*\{paylink\}/g, '');
+        if (link && msg.indexOf(link) < 0) msg += ' Pay online: ' + link;
         try { await waSend(r.Phone1, msg, data.st.InstituteName); sent.push({ StudentID: r.StudentID, Phone: r.Phone1, Message: msg }); } catch (e) { console.log('reminder failed', r.StudentID, e.message); }
       }
       if (sent.length) await run('cron-log', (app) => sent.forEach((x) => app.logReminder_({ StudentID: x.StudentID, Type: 'Auto fee reminder', Phone: x.Phone, Message: x.Message, Channel: 'WhatsApp API' },
@@ -262,6 +401,7 @@ function createDispatcher({ db, storage, env, makeApp }) {
       if (!env.CRON_SECRET || args[0] !== env.CRON_SECRET) throw new Error('Not allowed');
       if (fn === 'cron') return nightly();
       const name = args[1];
+      if (name === 'backup') return run('task-backup', (app) => app.exportAll_(), { preload: Object.keys(getSchema()) });
       if (['loadDemoData', 'clearDemoData'].indexOf(name) < 0) throw new Error('Unknown task');
       return run('task-' + name, (app) => app[name](), { write: true, preload: Object.keys(getSchema()) });
     }
@@ -275,6 +415,18 @@ function createDispatcher({ db, storage, env, makeApp }) {
       const m = String(a.url || '').match(/\/storage\/v1\/object\/(?:public\/)?(files|private)\/(.+)$/);
       if (!m) return { url: a.url };
       return { url: await storage.signedUrl(m[1], decodeURIComponent(m[2]), 120) };
+    }
+    if (action === 'payLink') {
+      const u = await roleOf(token);
+      if (!u || ['admin', 'manager', 'frontdesk', 'teacher', 'billing'].indexOf(u.role) < 0) throw new Error('Not allowed');
+      if (!rzpOn()) throw new Error('Razorpay is not set up (add RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in Supabase secrets)');
+      return makePayLink(a, u.username);
+    }
+    if (action === 'driveStart' || action === 'driveDone') {
+      const u = await roleOf(token);
+      if (!u || ['admin', 'onlinetrainer'].indexOf(u.role) < 0) throw new Error('Not allowed');
+      if (!driveOn()) throw new Error('Google Drive is not set up (add the GOOGLE_ secrets in Supabase, see the guide)');
+      return action === 'driveStart' ? driveStart(a, u) : driveDone(a, u, token);
     }
     if (action === 'waSend') {
       const u = await roleOf(token);
@@ -290,10 +442,13 @@ function createDispatcher({ db, storage, env, makeApp }) {
     if (action === 'bootstrap' && result && result.settings) {
       result.settings.WhatsAppAPI = waOn();
       result.settings.Platform = 'supabase';
+      result.settings.RazorpayAPI = rzpOn();
+      result.settings.AutoReminders = autoOn();
+      result.settings.DriveAPI = driveOn();
     }
     return result;
   }
-  return { handle, nightly, run };
+  return { handle, nightly, run, razorpayWebhook, remindToday };
 }
 
 /* Postgres adapter (works with postgres.js — the same code runs in Node tests and on Supabase). */
@@ -356,17 +511,17 @@ function makeApp(SpreadsheetApp, DriveApp, Utilities, CacheService, LockService,
  */
 
 const APP_NAME = 'Student Progress Tracker';
-const ALL = ['admin', 'manager', 'frontdesk', 'teacher', 'onlinetrainer', 'billing', 'parent', 'student'];
-const STAFF = ['admin', 'manager', 'frontdesk', 'teacher', 'onlinetrainer', 'billing'];  // people who work at the institute
+const ALL = ['superadmin', 'admin', 'manager', 'frontdesk', 'teacher', 'onlinetrainer', 'billing', 'parent', 'student'];
+const STAFF = ['superadmin', 'admin', 'manager', 'frontdesk', 'teacher', 'onlinetrainer', 'billing'];  // people who work at the institute
 const TUTORS = ['admin', 'manager', 'teacher', 'onlinetrainer'];                      // can give module marks
 const ABSENT_VIEW = ['admin', 'manager', 'frontdesk', 'teacher', 'onlinetrainer'];     // "who did not come" list
 const BILLERS = ['admin', 'manager', 'frontdesk', 'teacher', 'billing'];  // can make bills (billing = shared counter login)
 const ADMIN = ['admin'];
-const MGMT = ['admin', 'manager'];                            // management
-const SALES = ['admin', 'manager', 'frontdesk'];              // admissions & fees
+const MGMT = ['superadmin', 'admin', 'manager'];                            // management
+const SALES = ['superadmin', 'admin', 'manager', 'frontdesk'];              // admissions & fees
 const CLASS = ['admin', 'teacher'];                           // run classes
 const VIEWSTAFF = ['admin', 'manager', 'teacher'];            // see student progress
-const ROLE_NAMES = { admin: 'Admin', manager: 'Manager', frontdesk: 'Front desk', teacher: 'Trainer', onlinetrainer: 'Online tutor', billing: 'Billing counter', parent: 'Parent', student: 'Student' };
+const ROLE_NAMES = { superadmin: 'Super admin', admin: 'Admin', manager: 'Manager', frontdesk: 'Front desk', teacher: 'Trainer', onlinetrainer: 'Online tutor', billing: 'Billing counter', parent: 'Parent', student: 'Student' };
 const RATINGS = ['Excellent', 'Good', 'Average', 'Needs improvement'];
 const STATUSES = ['Active', 'On hold', 'Completed', 'Discontinued'];
 
@@ -380,7 +535,7 @@ const SCHEMA = {
   Students:     ['StudentID', 'Name', 'Grade', 'Age', 'School', 'ParentName', 'ParentPhone1', 'ParentPhone2',
                  'CourseID', 'FromLevel', 'ToLevel', 'CurrentLevel', 'LevelStartDate', 'Status', 'StatusDate', 'JoinDate', 'Notes',
                  'DOB', 'Email', 'FatherName', 'MotherName', 'FatherOccupation', 'MotherOccupation', 'Address', 'DurationMonths',
-                 'ClosedBy', 'AdmissionDate', 'Source', 'ReferredBy', 'SourceNote', 'Mode', 'OnlineBatch'],
+                 'ClosedBy', 'AdmissionDate', 'Source', 'ReferredBy', 'SourceNote', 'Mode', 'OnlineBatch', 'Extra'],
   LevelHistory: ['RecordID', 'StudentID', 'CourseID', 'LevelNo', 'StartDate', 'DueDate', 'TestDate', 'TestScore', 'Result',
                  'CompletedDate', 'Remarks'],
   Sessions:     ['SessionID', 'Date', 'Batch', 'Teacher', 'Status', 'CreatedAt', 'CompletedAt'],
@@ -390,7 +545,7 @@ const SCHEMA = {
   Tasks:        ['TaskID', 'StudentID', 'CourseID', 'LevelNo', 'Type', 'Topic', 'AssignedDate', 'DueDate', 'Status', 'Reassigned',
                  'CompletedDate', 'Remarks', 'Teacher', 'SessionID', 'FromTaskID', 'PhotoURL'],
   Comments:     ['CommentID', 'EntryID', 'StudentID', 'ByUser', 'ByRole', 'ByName', 'Text', 'Timestamp'],
-  FeePlans:     ['StudentID', 'PlanType', 'Total', 'AdmissionFee', 'Installments', 'Notes', 'UpdatedBy', 'UpdatedAt'],
+  FeePlans:     ['StudentID', 'PlanType', 'Total', 'AdmissionFee', 'Installments', 'Notes', 'UpdatedBy', 'UpdatedAt', 'GapDays'],
   Payments:     ['PayID', 'ReceiptNo', 'StudentID', 'Date', 'Amount', 'Mode', 'Towards', 'PurchaseID', 'Reference', 'ReceivedBy', 'Note', 'Timestamp', 'BillNo', 'EnteredBy'],
   Purchases:    ['PurchaseID', 'StudentID', 'Type', 'Item', 'Amount', 'Provided', 'ProvidedDate', 'Date', 'AddedBy', 'Note', 'ProductID', 'Qty', 'DueDate', 'BillNo', 'EnteredBy'],
   Products:     ['ProductID', 'Name', 'Type', 'Price', 'CourseID', 'Active', 'Notes'],
@@ -402,6 +557,8 @@ const SCHEMA = {
   OnlineClasses:['ClassID', 'BatchID', 'Date', 'Day', 'Topic', 'Trainer', 'Status', 'RecordingURL', 'RecordingFileId', 'ExpiresOn', 'CreatedAt'],
   OnlineAttendance: ['ClassID', 'StudentID', 'Date', 'Joined', 'Timestamp'],
   Announcements:['AnnID', 'Title', 'Body', 'ImageURL', 'Audience', 'Mode', 'CourseID', 'LevelNo', 'BatchID', 'StartDate', 'EndDate', 'CreatedBy', 'CreatedAt'],
+  PayLinks:     ['LinkID', 'RzpID', 'StudentID', 'Amount', 'Towards', 'PurchaseID', 'Label', 'ShortURL', 'Status', 'CreatedBy', 'CreatedAt', 'PaidAt', 'PaymentRef', 'PayID', 'LateFee'],
+  AuditLog:     ['LogID', 'At', 'Username', 'Name', 'Role', 'Action', 'Target', 'Details'],
   Reminders:    ['ReminderID', 'StudentID', 'Type', 'Channel', 'Phone', 'Message', 'SentBy', 'Timestamp'],
 };
 
@@ -420,7 +577,10 @@ const DEFAULT_SETTINGS = {
   Sources: 'Board,Walk-in,Google Ads,Meta Ads,Referral,Call,DM,Other branch',
   PaymentModes: 'Cash,UPI,Card,Bank transfer,Cheque',
   CountryCode: '91',
-  MsgFeeReminder: 'Dear {parent}, greetings from {institute}. This is a gentle reminder that {student}\'s fee of Rs. {amount} ({label}) is due on {due}. Total pending: Rs. {pending}. Thank you!',
+  MsgFeeReminder: 'Dear {parent}, greetings from {institute}. {student}\'s fee of Rs. {amount} ({label}) {when}. Total pending: Rs. {pending}. Thank you.',
+  MsgFeeOverdue: 'Dear {parent}, greetings from {institute}. {student}\'s fee of Rs. {amount} ({label}) {when}. {latefee}Total pending: Rs. {pending}. Kindly pay at the earliest. Thank you.',
+  ReminderDaysBefore: '3,1,0',   // automatic WhatsApp fee reminders: days before the due date (0 = on the due date)
+  ReminderRepeatDays: '2',       // after the due date: repeat every N days until paid
   MsgReceipt: 'Dear {parent}, we have received Rs. {amount} for {student} on {date}. Receipt no: {receipt}. Pending balance: Rs. {pending}. Thank you - {institute}',
   MsgAbsent: 'Dear {parent}, {student} has not attended class for the last {weeks} weekend(s). Please let us know if everything is fine. - {institute}',
   MsgPurchase: 'Dear {parent}, {student}\'s {item} costs Rs. {amount}. Pending payment: Rs. {pending}. Kindly pay at the next class. - {institute}',
@@ -429,9 +589,18 @@ const DEFAULT_SETTINGS = {
   TestPassMark: '4',        // ... correct answers needed to unlock the next day
   RecordingDays: '30',      // online class recordings are deleted after this many days
   BatchCapacity: '10',      // students per online batch
+  PaymentLink: '',
+  LateFeePerWeek: '100',    // late fee added for every full week a course-fee payment is overdue (0 = off)
+  LateFeeFrom: '',          // late fees count from this date (set automatically the first time)         // optional fixed online payment link (Razorpay Payment Page / UPI) added to fee reminders as {paylink}
   OnlineLockSlides: 'Yes',  // online students see a day's slides only after that day is unlocked
   AppLogo: '',              // set from Settings (small image)
   ReceiptLogo: '',
+  PartnerName: '',          // collaborating company shown beside yours (optional)
+  PartnerLogo: '',
+  SealImage: '',            // seal printed on every receipt and bill
+  CustomFields: '[]',       // extra admission form fields added by the super admin
+  DriveRecFolder: '',       // Google Drive folder for class recordings (made automatically)
+  Permissions: '{"deleteStudent":[],"deletePayment":[],"deleteSetup":[],"removeLateFee":["admin","manager"],"deleteItems":[]}',
   DriveFolderId: '',
 };
 
@@ -445,7 +614,7 @@ function doGet() {
 
 function publicInfo() {
   const st = settings_();
-  return { name: st.InstituteName || APP_NAME, logo: st.AppLogo || '' };
+  return { name: st.InstituteName || APP_NAME, logo: st.AppLogo || '', partnerName: st.PartnerName || '', partnerLogo: st.PartnerLogo || '' };
 }
 
 /* ======================= ONE-TIME SETUP ======================= */
@@ -493,6 +662,10 @@ function login(username, pin) {
     return x.Username.toLowerCase() === un && x.PIN === p && x.Active !== 'No';
   });
   if (!u) throw new Error('Wrong username or PIN');
+  // The first time after this update, the main 'admin' login becomes the super admin.
+  if (u.Role === 'admin' && u.Username.toLowerCase() === 'admin' && !readTable_('Users').some(function (x) { return x.Role === 'superadmin'; })) {
+    u.Role = 'superadmin'; updateObj_('Users', u);
+  }
   const token = Utilities.getUuid();
   const user = { username: u.Username, role: u.Role, name: u.Name || u.Username, studentId: u.StudentID };
   if (ALL.indexOf(u.Role) < 0) throw new Error('This login has an unknown role');
@@ -507,7 +680,7 @@ const ACTIONS = {
   studentList:      { roles: VIEWSTAFF.concat(['onlinetrainer']), fn: studentList_ },
   studentReport:    { roles: ['admin', 'manager', 'teacher', 'onlinetrainer', 'parent', 'student'], fn: studentReport_ },
   saveStudent:      { roles: SALES, write: true, fn: saveStudent_ },
-  deleteStudent:    { roles: ['admin'], write: true, fn: deleteStudent_ },
+  deleteStudent:    { roles: STAFF, perm: 'deleteStudent', write: true, fn: deleteStudent_ },
   importStudents:   { roles: MGMT,  write: true, fn: importStudents_ },
   setStudentStatus: { roles: MGMT,  write: true, fn: setStudentStatus_ },
   listUsers:        { roles: MGMT,  fn: listUsers_ },
@@ -516,18 +689,22 @@ const ACTIONS = {
   createTrainer:    { roles: ADMIN, write: true, fn: function (a, u) { return createStaff_(Object.assign({}, a, { Role: 'teacher' }), u); } },
   setUserCourses:   { roles: ADMIN, write: true, fn: setUserCourses_ },
   resetPin:         { roles: ADMIN, write: true, fn: resetPin_ },
-  deleteUser:       { roles: ADMIN, write: true, fn: deleteUser_ },
+  deleteUser:       { roles: ADMIN, perm: 'deleteSetup', write: true, fn: deleteUser_ },
+  savePermissions:  { roles: ADMIN, superadmin: true, write: true, fn: savePermissions_ },
+  auditLog:         { roles: ADMIN, superadmin: true, fn: auditLog_ },
+  exportAll:        { roles: ADMIN, superadmin: true, fn: function () { return exportAll_(); } },
+  restoreAll:       { roles: ADMIN, superadmin: true, write: true, fn: restoreAll_ },
   getSettings:      { roles: ADMIN, fn: function () { return settings_(); } },
   saveSettings:     { roles: ADMIN, write: true, fn: saveSettings_ },
   setPhotoTemplate: { roles: ADMIN, write: true, fn: setPhotoTemplate_ },
   getPhotoTemplate: { roles: CLASS, fn: getPhotoTemplate_ },
   saveCourse:       { roles: ADMIN, write: true, fn: saveCourse_ },
-  deleteCourse:     { roles: ADMIN, write: true, fn: deleteCourse_ },
+  deleteCourse:     { roles: ADMIN, perm: 'deleteSetup', write: true, fn: deleteCourse_ },
   saveLevel:        { roles: ADMIN, write: true, fn: saveLevel_ },
-  deleteLevel:      { roles: ADMIN, write: true, fn: deleteLevel_ },
+  deleteLevel:      { roles: ADMIN, perm: 'deleteSetup', write: true, fn: deleteLevel_ },
   saveCurriculum:   { roles: ADMIN, write: true, fn: saveCurriculum_ },
   importCurriculum: { roles: ADMIN, write: true, fn: importCurriculum_ },
-  deleteCurriculum: { roles: ADMIN, write: true, fn: deleteCurriculum_ },
+  deleteCurriculum: { roles: ADMIN, perm: 'deleteSetup', write: true, fn: deleteCurriculum_ },
   openSession:      { roles: CLASS, write: true, fn: openSession_ },
   sessions:         { roles: VIEWSTAFF, fn: sessions_ },
   sessionDetail:    { roles: VIEWSTAFF, fn: sessionDetail_ },
@@ -535,8 +712,15 @@ const ACTIONS = {
   removePresent:    { roles: CLASS, write: true, fn: removePresent_ },
   saveProgress:     { roles: CLASS, write: true, fn: saveProgress_ },
   completeSession:  { roles: CLASS, write: true, fn: completeSession_ },
-  assignTask:       { roles: CLASS, write: true, fn: assignTask_ },
-  updateTask:       { roles: CLASS, write: true, fn: updateTask_ },
+  assignTask:       { roles: ['admin', 'manager', 'teacher', 'onlinetrainer'], write: true, fn: assignTask_ },
+  updateTask:       { roles: ['admin', 'manager', 'teacher', 'onlinetrainer'], write: true, fn: updateTask_ },
+  tasksReport:      { roles: MGMT, fn: tasksReport_ },
+  analytics:        { roles: SALES, fn: analytics_ },
+  saveCustomFields: { roles: ADMIN, superadmin: true, write: true, fn: saveCustomFields_ },
+  dmTables:         { roles: ADMIN, superadmin: true, fn: dmTables_ },
+  dmRows:           { roles: ADMIN, superadmin: true, fn: dmRows_ },
+  dmSave:           { roles: ADMIN, superadmin: true, write: true, fn: dmSave_ },
+  dmDelete:         { roles: ADMIN, superadmin: true, write: true, fn: dmDelete_ },
   testDue:          { roles: VIEWSTAFF, fn: testDue_ },
   recordTest:       { roles: VIEWSTAFF, write: true, fn: recordTest_ },
   attendanceReport: { roles: MGMT,  fn: attendanceReport_ },
@@ -547,12 +731,17 @@ const ACTIONS = {
   feeDetail:        { roles: SALES.concat(['parent']), fn: feeDetail_ },
   saveFeePlan:      { roles: SALES, write: true, fn: saveFeePlan_ },
   addPayment:       { roles: SALES, write: true, fn: addPayment_ },
-  deletePayment:    { roles: ADMIN, write: true, fn: deletePayment_ },
+  deletePayment:    { roles: ADMIN, perm: 'deletePayment', write: true, fn: deletePayment_ },
   savePurchase:     { roles: SALES, write: true, fn: savePurchase_ },
+  deletePurchase:   { roles: SALES, perm: 'deleteItems', write: true, fn: deletePurchase_ },
+  removeLateFee:    { roles: SALES, perm: 'removeLateFee', write: true, fn: removeLateFee_ },
+  applyLateFees:    { roles: SALES.concat(['billing', 'teacher']), write: true, fn: function () { return applyLateFees_(); } },
   setJoinDate:      { roles: SALES, write: true, fn: setJoinDate_ },
   collectionReport: { roles: SALES, fn: collectionReport_ },
   marketingReport:  { roles: SALES, fn: marketingReport_ },
   logReminder:      { roles: BILLERS, write: true, fn: logReminder_ },
+  logReminders:     { roles: BILLERS, write: true, fn: function (a, u) { (a.items || []).slice(0, 2000).forEach(function (x) { logReminder_(x, u); }); return { count: (a.items || []).length }; } },
+  payLinks:         { roles: SALES, fn: payLinks_ },
   getMaterial:      { roles: ['admin', 'manager', 'teacher', 'onlinetrainer', 'parent', 'student'], fn: getMaterial_ },
   saveModules:      { roles: ADMIN, write: true, fn: saveModules_ },
   marksSheet:       { roles: TUTORS, fn: marksSheet_ },
@@ -562,6 +751,7 @@ const ACTIONS = {
   importQuestions:  { roles: ADMIN, write: true, fn: importQuestions_ },
   onlineBatches:    { roles: ['admin', 'manager', 'onlinetrainer'], fn: onlineBatches_ },
   saveOnlineBatch:  { roles: MGMT, write: true, fn: saveOnlineBatch_ },
+  deleteOnlineBatch: { roles: MGMT, perm: 'deleteSetup', write: true, fn: deleteOnlineBatch_ },
   assignOnline:     { roles: MGMT, write: true, fn: assignOnline_ },
   startOnlineClass: { roles: ['admin', 'onlinetrainer'], write: true, fn: startOnlineClass_ },
   saveOnlineClass:  { roles: ['admin', 'onlinetrainer'], write: true, fn: saveOnlineClass_ },
@@ -576,6 +766,7 @@ const ACTIONS = {
   absentees:        { roles: ABSENT_VIEW, fn: absentees_ },
   saveLogo:         { roles: ADMIN, write: true, fn: saveLogo_ },
   saveProduct:      { roles: ADMIN, write: true, fn: saveProduct_ },
+  deleteProduct:    { roles: ADMIN, perm: 'deleteItems', write: true, fn: deleteProduct_ },
   createBill:       { roles: BILLERS, write: true, fn: createBill_ },
   studentItems:     { roles: BILLERS, fn: studentItems_ },
   collectItem:      { roles: BILLERS, write: true, fn: collectItem_ },
@@ -588,15 +779,23 @@ const ACTIONS = {
 function api(token, action, args) {
   const raw = CacheService.getScriptCache().get('t_' + token);
   if (!raw) throw new Error('SESSION_EXPIRED');
-  const user = JSON.parse(raw);
+  let user = JSON.parse(raw);
+  // The super admin works with every admin power, plus the super admin pages.
+  if (user.role === 'superadmin') user = Object.assign({}, user, { role: 'admin', superadmin: true });
   const h = ACTIONS[action];
   if (!h) throw new Error('Unknown action: ' + action);
-  if (h.roles.indexOf(user.role) < 0) throw new Error('You are not allowed to do this.');
+  CACHE_ = {};
+  if (h.superadmin && !user.superadmin) throw new Error('Only the super admin can do this.');
+  if (h.perm) {
+    if (!user.superadmin && !permAllowed_(h.perm, user.role)) throw new Error('You do not have permission to do this. Ask the super admin to allow it.');
+  } else if (h.roles.indexOf(user.role) < 0) throw new Error('You are not allowed to do this.');
   let lock = null;
   if (h.write) { lock = LockService.getScriptLock(); lock.waitLock(30000); }
   try {
     CACHE_ = {};
-    return JSON.parse(JSON.stringify(h.fn(args || {}, user, token)));
+    const res = h.fn(args || {}, user, token);
+    if (h.write && NO_LOG_.indexOf(action) < 0) { readTable_('AuditLog'); try { auditWrite_(user, action, args || {}, res); } catch (e) { /* never block the work */ } }
+    return JSON.parse(JSON.stringify(res));
   } finally {
     if (lock) lock.releaseLock();
   }
@@ -697,9 +896,12 @@ function publicSettings_(st) {
     DefaultPPTs: num_(st.DefaultPPTs, 8), MonthlyTarget: num_(st.MonthlyTarget, 2), RequirePhoto: st.RequirePhoto !== 'No',
     AbsentIrregular: num_(st.AbsentIrregular, 1), AbsentAction: num_(st.AbsentAction, 2), AbsentInactive: num_(st.AbsentInactive, 3),
     Sources: list_(st.Sources), PaymentModes: list_(st.PaymentModes), CountryCode: st.CountryCode || '91', HasTemplate: !!st.PhotoTemplateId,
-    Msg: { FeeReminder: st.MsgFeeReminder, Receipt: st.MsgReceipt, Absent: st.MsgAbsent, Purchase: st.MsgPurchase },
+    Msg: { FeeReminder: st.MsgFeeReminder, FeeOverdue: st.MsgFeeOverdue, Receipt: st.MsgReceipt, Absent: st.MsgAbsent, Purchase: st.MsgPurchase },
     TestQuestions: num_(st.TestQuestions, 5), TestPassMark: num_(st.TestPassMark, 4), RecordingDays: num_(st.RecordingDays, 30),
-    BatchCapacity: num_(st.BatchCapacity, 10), AppLogo: st.AppLogo || '', ReceiptLogo: st.ReceiptLogo || '', OnlineLockSlides: st.OnlineLockSlides !== 'No',
+    BatchCapacity: num_(st.BatchCapacity, 10), AppLogo: st.AppLogo || '', ReceiptLogo: st.ReceiptLogo || '', PartnerName: st.PartnerName || '', PartnerLogo: st.PartnerLogo || '', SealImage: st.SealImage || '', Permissions: perms_(), OnlineLockSlides: st.OnlineLockSlides !== 'No',
+    PaymentLink: st.PaymentLink || '',
+    LateFeePerWeek: num_(st.LateFeePerWeek, 0),
+    CustomFields: customFields_(st),
   };
 }
 function list_(v) { return String(v || '').split(',').map(function (x) { return x.trim(); }).filter(String); }
@@ -707,8 +909,9 @@ function money_(v) { const n = Number(String(v === undefined || v === null ? '' 
 function saveSettings_(a) {
   const v = a.values || {};
   Object.keys(DEFAULT_SETTINGS).forEach(function (k) {
-    if (['DriveFolderId', 'PhotoTemplateId', 'AppLogo', 'ReceiptLogo'].indexOf(k) >= 0 || v[k] === undefined) return;
+    if (['DriveFolderId', 'PhotoTemplateId', 'AppLogo', 'ReceiptLogo', 'PartnerLogo', 'SealImage', 'Permissions', 'CustomFields', 'DriveRecFolder', 'LateFeeFrom'].indexOf(k) >= 0 || v[k] === undefined) return;
     const val = String(v[k]).trim();
+    if (!val && (k === 'PaymentLink' || k === 'PartnerName')) { setSetting_(k, ''); return; }
     if (!val) throw new Error('"' + k + '" cannot be empty');
     setSetting_(k, val);
   });
@@ -1054,7 +1257,7 @@ function summarize_(s, c) {
   }
   const serious = overdue || attFlag === 'Inactive' || attFlag === 'Take action' || missed > 0;
   return {
-    StudentID: id, Name: s.Name, Grade: s.Grade, School: s.School, Status: s.Status, CourseID: s.CourseID,
+    StudentID: id, Name: s.Name, Grade: s.Grade, School: s.School, Status: s.Status, CourseID: s.CourseID, Extra: s.Extra || '',
     ParentName: s.ParentName, Phone1: s.ParentPhone1, Phone2: s.ParentPhone2,
     Course: course.Name || '?', LevelNo: s.CurrentLevel, LevelName: lv.Name || ('Level ' + s.CurrentLevel),
     FromLevel: s.FromLevel, ToLevel: s.ToLevel, LevelStartDate: start, DueDate: due, Months: months, DaysLeft: daysLeft,
@@ -1100,7 +1303,7 @@ function bootstrap_(a, u) {
   out.courses = u.role === 'admin' ? courses : hideLinks_(courses);
   if (BILLERS.indexOf(u.role) >= 0) {
     out.products = readTable_('Products').map(clean_).filter(function (p) { return p.Active !== 'No' || u.role === 'admin'; });
-    out.staffNames = readTable_('Users').filter(function (x) { return ['admin', 'manager', 'frontdesk', 'teacher'].indexOf(x.Role) >= 0 && x.Active !== 'No'; })
+    out.staffNames = readTable_('Users').filter(function (x) { return ['superadmin', 'admin', 'manager', 'frontdesk', 'teacher'].indexOf(x.Role) >= 0 && x.Active !== 'No'; })
       .map(function (x) { return x.Name || x.Username; }).sort();
   }
   if (STAFF.indexOf(u.role) >= 0) {
@@ -1219,7 +1422,8 @@ function studentReport_(a, u) {
     (c.oclsBy[s.OnlineBatch] || []).filter(function (x) { return x.Status !== 'Cancelled' && (!isDate_(s.JoinDate) || x.Date >= s.JoinDate); })
       .sort(function (x, y) { return x.Date < y.Date ? 1 : -1; }).forEach(function (x) {
         diary.push({ Date: x.Date, Batch: 'Online · ' + (b.Name || ''), Attendance: joined[x.ClassID] ? 'Present' : 'Absent', Online: true,
-          Teacher: c.names[x.Trainer] || x.Trainer, Day: x.Day, Topic: x.Topic, RecordingURL: x.RecordingURL, ExpiresOn: x.ExpiresOn, comments: [] });
+          Teacher: c.names[x.Trainer] || x.Trainer, Day: x.Day, Topic: x.Topic, ExpiresOn: x.ExpiresOn, comments: [],
+          RecordingURL: (u.role === 'parent' || u.role === 'student') && !joined[x.ClassID] ? '' : x.RecordingURL });
       });
   }
   const lv = c.levelMap[s.CourseID + '|' + s.CurrentLevel] || {};
@@ -1299,7 +1503,7 @@ function deleteStudent_(a) {
   readTable_('Students').filter(function (x) { return x.ReferredBy === id; }).forEach(function (x) { x.ReferredBy = ''; updateObj_('Students', x); });
   // 3. Delete every record linked to the student, including the student and parent logins.
   ['Students', 'LevelHistory', 'Attendance', 'Progress', 'Tasks', 'Comments', 'FeePlans', 'Payments', 'Purchases', 'Marks', 'Attempts',
-    'OnlineAttendance', 'Reminders', 'Users'].forEach(function (t) {
+    'OnlineAttendance', 'Reminders', 'PayLinks', 'Users'].forEach(function (t) {
     if (!SCHEMA[t] || SCHEMA[t].indexOf('StudentID') < 0) return;
     const rows = readTable_(t).filter(function (x) { return x.StudentID === id; });
     if (rows.length) { deleteRows_(t, rows); removed[t] = rows.length; }
@@ -1343,6 +1547,11 @@ function saveStudent_(a, u) {
   if (!base.Age && dob) base.Age = ageFrom_(dob);
   base.ParentName = base.FatherName || base.MotherName || String(a.ParentName || '').trim();
   const rows = readTable_('Students');
+  const extraIn = a.Extra && typeof a.Extra === 'object' ? a.Extra : null;
+  if (extraIn) {
+    const old = a.editId ? (rows.find(function (x) { return x.StudentID === a.editId; }) || {}).Extra : '';
+    base.Extra = extraJson_(extraIn, old);
+  }
 
   if (a.editId) { // ---- edit existing
     const s = rows.find(function (x) { return x.StudentID === a.editId; });
@@ -1406,7 +1615,7 @@ function saveStudent_(a, u) {
   const receipts = [];
   const f = a.Fee || {};
   if (money_(f.Total) > 0) {
-    saveFeePlan_({ StudentID: id, PlanType: f.PlanType, Total: f.Total, AdmissionFee: f.AdmissionFee, Installments: f.Installments, Notes: f.Notes }, u);
+    saveFeePlan_({ StudentID: id, PlanType: f.PlanType, Total: f.Total, AdmissionFee: f.AdmissionFee, Installments: f.Installments, GapDays: f.GapDays, Notes: f.Notes }, u);
     if (f.CollectAdmission && money_(f.AdmissionFee) > 0) {
       receipts.push(addPayment_({ StudentID: id, Amount: f.AdmissionFee, Mode: f.Mode, Date: admission || today_(), Towards: 'Fee', Note: 'Admission fee', Reference: f.Reference }, u).payment);
     }
@@ -1439,7 +1648,7 @@ function importStudents_(a, u) {
     ReferredBy: ['referredby', 'referral', 'referrer', 'referralstudent'], SourceNote: ['sourcenote', 'branch', 'remarks'],
     Mode: ['mode', 'classmode', 'onlineoffline', 'classtype'], OnlineBatch: ['onlinebatch', 'onlinebatchid'],
     FeeTotal: ['totalfee', 'fee', 'fees', 'totalamount', 'coursefee'], FeeAdmission: ['admissionfee'],
-    FeeInstallments: ['installments', 'noofinstallments', 'emi'], AdmissionPaid: ['admissionfeepaid', 'admissionpaid'],
+    FeeInstallments: ['installments', 'noofinstallments', 'emi'], FeeGap: ['payevery', 'installmentgap', 'gapdays', 'gap'], AdmissionPaid: ['admissionfeepaid', 'admissionpaid'],
   };
   const done = [], errors = [];
   (a.rows || []).forEach(function (r, i) {
@@ -1449,7 +1658,7 @@ function importStudents_(a, u) {
     if (!o.Name) return;
     if (money_(o.FeeTotal) > 0) {
       const n = num_(o.FeeInstallments, 1);
-      o.Fee = { Total: o.FeeTotal, AdmissionFee: o.FeeAdmission || 0, PlanType: n > 1 ? 'Installment' : 'Full', Installments: n,
+      o.Fee = { Total: o.FeeTotal, AdmissionFee: o.FeeAdmission || 0, PlanType: n > 1 ? 'Installment' : 'Full', Installments: n, GapDays: /15/.test(o.FeeGap) ? 15 : '',
         CollectAdmission: /^(y|yes|paid|1|true)$/i.test(o.AdmissionPaid), Mode: 'Cash' };
     }
     try {
@@ -1478,6 +1687,7 @@ function saveUser_(a) {
   const pin = String(a.PIN || '').trim();
   if (!/^\d{4,8}$/.test(pin)) throw new Error('PIN must be 4 to 8 digits');
   if (ALL.indexOf(a.Role) < 0) throw new Error('Choose a role');
+  if (a.Role === 'superadmin' && !(arguments[1] && arguments[1].superadmin)) throw new Error('Only the super admin can create a super admin');
   if ((a.Role === 'parent' || a.Role === 'student') &&
       !readTable_('Students').some(function (s) { return s.StudentID === a.StudentID; })) {
     throw new Error('Choose which student this login belongs to');
@@ -1488,15 +1698,18 @@ function saveUser_(a) {
     Active: a.Active === 'No' ? 'No' : 'Yes' };
   if (a.Courses !== undefined) o.Courses = a.Courses;
   if (ex) {
+    if (ex.Role === 'superadmin' && !(arguments[1] && arguments[1].superadmin)) throw new Error('Only the super admin can change this login');
+    if (ex.Role === 'superadmin' && (o.Role !== 'superadmin' || o.Active === 'No') && rows.filter(function (x) { return x.Role === 'superadmin' && x.Active !== 'No'; }).length <= 1) throw new Error('Keep at least one active super admin');
     const admins = rows.filter(function (x) { return x.Role === 'admin' && x.Active !== 'No'; }).length;
-    if (ex.Role === 'admin' && (o.Role !== 'admin' || o.Active === 'No') && admins <= 1) throw new Error('Keep at least one active admin');
+    if (ex.Role === 'admin' && (o.Role !== 'admin' || o.Active === 'No') && admins <= 1 && !rows.some(function (x) { return x.Role === 'superadmin'; })) throw new Error('Keep at least one active admin');
     Object.assign(ex, o); updateObj_('Users', ex);
   } else appendObjs_('Users', [o]);
   return true;
 }
 function listUsers_(a, u) {
   const rows = readTable_('Users').map(clean_);
-  if (u.role === 'admin') return rows;
+  if (u.superadmin) return rows;
+  if (u.role === 'admin') return rows.map(function (x) { if (x.Role !== 'superadmin') return x; const c = Object.assign({}, x); delete c.PIN; return c; });
   return rows.filter(function (x) { return STAFF.indexOf(x.Role) >= 0; })   // managers see staff, without PINs
     .map(function (x) { const c = Object.assign({}, x); delete c.PIN; return c; });
 }
@@ -1523,9 +1736,10 @@ function setUserCourses_(a) {
   updateObj_('Users', u);
   return { ok: true };
 }
-function resetPin_(a) {
+function resetPin_(a, me) {
   const u = readTable_('Users').find(function (x) { return x.Username === a.Username; });
   if (!u) throw new Error('User not found');
+  if (u.Role === 'superadmin' && !(me && me.superadmin)) throw new Error('Only the super admin can reset this PIN');
   u.PIN = pin_(STAFF.indexOf(u.Role) >= 0 ? 6 : 4);
   updateObj_('Users', u);
   return { Username: u.Username, PIN: u.PIN };
@@ -1535,7 +1749,8 @@ function deleteUser_(a, u) {
   const ex = rows.find(function (x) { return x.Username === a.Username; });
   if (!ex) throw new Error('User not found');
   if (ex.Username === u.username) throw new Error('You cannot delete your own login');
-  if (ex.Role === 'admin' && rows.filter(function (x) { return x.Role === 'admin'; }).length <= 1) throw new Error('Keep at least one admin');
+  if (ex.Role === 'superadmin' && !u.superadmin) throw new Error('Only the super admin can delete this login');
+  if (ex.Role === 'admin' && rows.filter(function (x) { return x.Role === 'admin'; }).length <= 1 && !rows.some(function (x) { return x.Role === 'superadmin'; })) throw new Error('Keep at least one admin');
   if (ex.Role === 'teacher' && readTable_('Sessions').some(function (s) { return s.Teacher === ex.Username; })) {
     throw new Error('This trainer has class records. Set Active = No instead, so the history stays.');
   }
@@ -1679,9 +1894,11 @@ function assignTask_(a, u) {
   let teacher = u.username;
   if (a.SessionID) teacher = getSession_(a.SessionID, u, true).Teacher;
   const studs = readTable_('Students');
+  const mineB = u.role === 'onlinetrainer' ? myBatchIds_(u) : null;
   const add = ids.map(function (id) {
     const s = studs.find(function (x) { return x.StudentID === id; });
     if (!s) throw new Error('Student ' + id + ' not found');
+    if (mineB && mineB.indexOf(s.OnlineBatch) < 0) throw new Error(s.Name + ' is not in your online batch');
     return { TaskID: uid_(), StudentID: id, CourseID: s.CourseID, LevelNo: s.CurrentLevel, Type: a.Type, Topic: String(a.Topic).trim(),
       AssignedDate: a.AssignedDate, DueDate: a.DueDate, Status: 'Assigned', Reassigned: 'No', Teacher: teacher, SessionID: a.SessionID || '' };
   });
@@ -1867,9 +2084,11 @@ function saveFeePlan_(a, u) {
   if (adm < 0 || adm > total) throw new Error('Admission fee must be between 0 and the total fee');
   const type = a.PlanType === 'Installment' ? 'Installment' : 'Full';
   const n = type === 'Installment' ? Math.round(num_(a.Installments, 1)) : 1;
-  if (n < 1 || n > 12) throw new Error('Installments must be between 1 and 12');
+  const gap = type === 'Installment' && Number(a.GapDays) === 15 ? 15 : '';
+  const maxN = gap ? 24 : 12;
+  if (n < 1 || n > maxN) throw new Error('Installments must be between 1 and ' + maxN + (gap ? ' (every 15 days, up to 12 months)' : ''));
   const o = { StudentID: s.StudentID, PlanType: type, Total: total, AdmissionFee: adm, Installments: n, Notes: a.Notes || '',
-    UpdatedBy: u.username, UpdatedAt: now_() };
+    UpdatedBy: u.username, UpdatedAt: now_(), GapDays: gap };
   const ex = readTable_('FeePlans').find(function (x) { return x.StudentID === s.StudentID; });
   if (ex) { Object.assign(ex, o); updateObj_('FeePlans', ex); } else appendObjs_('FeePlans', [o]);
   return { ok: true };
@@ -1881,6 +2100,7 @@ function feeSchedule_(plan, s, pays, today) {
   if (!plan) return { hasPlan: false, items: [], total: 0, paid: paidFee, pending: 0, overdue: 0, next: null, state: 'No fee plan' };
   const total = money_(plan.Total), adm = money_(plan.AdmissionFee), n = plan.PlanType === 'Installment' ? Math.max(1, num_(plan.Installments, 1)) : 1;
   const join = isDate_(s.JoinDate) ? s.JoinDate : '';
+  const gap15 = Number(plan.GapDays) === 15;
   const items = [];
   if (adm > 0) items.push({ Label: 'Admission fee', Due: s.AdmissionDate || join, Amount: adm });
   if (plan.PlanType === 'Installment') {
@@ -1889,7 +2109,7 @@ function feeSchedule_(plan, s, pays, today) {
     let take = adm;                                    // admission fee is deducted from the first installment(s)
     for (let i = 0; i < n && take > 0; i++) { const d = Math.min(take, amts[i]); amts[i] -= d; take -= d; }
     amts.forEach(function (amt, i) {
-      if (amt > 0) items.push({ Label: 'Installment ' + (i + 1) + ' of ' + n, Due: join ? addMonths_(join, i) : '', Amount: amt });
+      if (amt > 0) items.push({ Label: 'Installment ' + (i + 1) + ' of ' + n, Due: join ? (gap15 ? addDays_(join, 15 * i) : addMonths_(join, i)) : '', Amount: amt });
     });
   } else if (total - adm > 0) items.push({ Label: 'Balance (full payment)', Due: join, Amount: total - adm });
   let rem = paidFee, overdue = 0, next = null;
@@ -1903,7 +2123,7 @@ function feeSchedule_(plan, s, pays, today) {
     if (it.Pending && !next) next = { Label: it.Label, Due: it.Due, Amount: it.Pending };
   });
   const pending = Math.max(0, total - paidFee);
-  return { hasPlan: true, PlanType: plan.PlanType, Installments: n, AdmissionFee: adm, items: items, total: total, paid: paidFee,
+  return { hasPlan: true, PlanType: plan.PlanType, Installments: n, GapDays: gap15 ? 15 : 30, AdmissionFee: adm, items: items, total: total, paid: paidFee,
     pending: pending, extra: Math.max(0, paidFee - total), overdue: overdue, next: next,
     state: !pending ? 'Fully paid' : overdue ? 'Overdue' : next && next.Due && next.Due <= addDays_(today, 7) ? 'Due soon' : 'On track' };
 }
@@ -1921,7 +2141,11 @@ function feeCtx_() {
     names: {}, rem: {} };
   readTable_('FeePlans').forEach(function (p) { c.plans[p.StudentID] = p; });
   readTable_('Users').forEach(function (u) { c.names[u.Username] = u.Name || u.Username; });
-  readTable_('Reminders').forEach(function (r) { if (!c.rem[r.StudentID] || c.rem[r.StudentID] < r.Timestamp) c.rem[r.StudentID] = r.Timestamp; });
+  c.feeRem = {};
+  readTable_('Reminders').forEach(function (r) {
+    if (!c.rem[r.StudentID] || c.rem[r.StudentID] < r.Timestamp) c.rem[r.StudentID] = r.Timestamp;
+    if (/fee|kit|pay/i.test(r.Type) && (!c.feeRem[r.StudentID] || c.feeRem[r.StudentID] < r.Timestamp)) c.feeRem[r.StudentID] = r.Timestamp;
+  });
   c.courses = {}; readTable_('Courses').forEach(function (x) { c.courses[x.CourseID] = x.Name; });
   c.levels = {}; readTable_('Levels').forEach(function (l) { c.levels[l.CourseID + '|' + l.LevelNo] = l.Name; });
   return c;
@@ -1935,8 +2159,11 @@ function feeRow_(s, c) {
     ParentName: s.ParentName, Phone1: s.ParentPhone1, Phone2: s.ParentPhone2, ClosedBy: s.ClosedBy, ClosedByName: c.names[s.ClosedBy] || s.ClosedBy || '',
     Source: s.Source, AdmissionDate: s.AdmissionDate, JoinDate: s.JoinDate, PlanType: f.PlanType || '', Total: f.total, Paid: f.paid,
     Pending: f.pending, Overdue: f.overdue, Next: f.next, State: f.state,
-    ItemsPending: pl.reduce(function (n, p) { return n + p.Pending; }, 0), ItemsNotGiven: pl.filter(function (p) { return p.Provided !== 'Yes'; }).length,
-    LastReminder: c.rem[s.StudentID] || '' };
+    ItemsPending: pl.filter(function (p) { return p.Type !== 'Late fee'; }).reduce(function (n, p) { return n + p.Pending; }, 0),
+    ItemsNotGiven: pl.filter(function (p) { return p.Provided !== 'Yes'; }).length,
+    LateFee: pl.filter(function (p) { return p.Type === 'Late fee'; }).reduce(function (n, p) { return n + p.Pending; }, 0),
+    OverdueDays: f.next && f.next.Due && f.next.Due < c.today ? daysBetween_(f.next.Due, c.today) : 0,
+    LastReminder: c.rem[s.StudentID] || '', LastFeeReminder: c.feeRem[s.StudentID] || '' };
 }
 function feeOverview_() {
   const c = feeCtx_();
@@ -1985,7 +2212,7 @@ function addPayment_(a, u) {
   const date = toIsoDate_(a.Date) || today_();
   if (date > today_()) throw new Error('Payment date cannot be in the future');
   const modes = list_(settings_().PaymentModes);
-  const mode = modes.find(function (m) { return key_(m) === key_(a.Mode); }) || modes[0] || 'Cash';
+  const mode = a.Mode === 'Razorpay' ? 'Razorpay' : (modes.find(function (m) { return key_(m) === key_(a.Mode); }) || modes[0] || 'Cash');
   let towards = a.Towards === 'Purchase' ? 'Purchase' : 'Fee', pid = '';
   if (towards === 'Purchase') {
     const p = readTable_('Purchases').find(function (x) { return x.PurchaseID === a.PurchaseID && x.StudentID === s.StudentID; });
@@ -2036,6 +2263,64 @@ function setJoinDate_(a) {
   if (!isDate_(s.LevelStartDate)) { s.LevelStartDate = d; fixHistoryStart_(s); }
   updateObj_('Students', s);
   return { ok: true };
+}
+/* ============ ONLINE PAYMENT LINKS (Razorpay) ============
+   The server platform creates the link at Razorpay; these helpers prepare, store and settle it. */
+function payLinkPrep_(a) {
+  const s = readTable_('Students').find(function (x) { return x.StudentID === a.StudentID; });
+  if (!s) throw new Error('Student not found');
+  const c = feeCtx_(), pays = c.pays[s.StudentID] || [];
+  const f = feeSchedule_(c.plans[s.StudentID], s, pays, c.today);
+  let towards = a.Towards === 'Purchase' ? 'Purchase' : 'Fee', label = String(a.Label || '').trim(), pid = '';
+  let amount = money_(a.Amount);
+  if (towards === 'Purchase') {
+    const pl = purchaseList_(c.purch[s.StudentID] || [], pays).find(function (p) { return p.PurchaseID === a.PurchaseID; });
+    if (!pl) throw new Error('Kit / component not found');
+    pid = pl.PurchaseID; label = label || pl.Item; if (!(amount > 0)) amount = pl.Pending;
+  } else {
+    if (!(amount > 0)) amount = f.next ? money_(f.next.Amount) : f.pending;
+    label = label || (f.next ? f.next.Label : 'Course fee');
+  }
+  let late = 0;
+  if (towards === 'Fee' && a.IncludeLate) late = purchaseList_(c.purch[s.StudentID] || [], pays).filter(function (p) { return p.Type === 'Late fee'; }).reduce(function (n, p) { return n + p.Pending; }, 0);
+  if (late) { amount += late; label = label + ' + late fee'; }
+  if (!(amount > 0)) throw new Error('Nothing pending for ' + s.Name);
+  const recent = addDays_(today_(), -20);
+  const existing = readTable_('PayLinks').find(function (x) { return x.StudentID === s.StudentID && x.Status === 'Created' && money_(x.Amount) === amount &&
+    x.Label === label && String(x.CreatedAt).slice(0, 10) >= recent; }) || null;
+  return { amount: amount, late: late, label: label, towards: towards, purchaseId: pid, existing: existing ? { LinkID: existing.LinkID, ShortURL: existing.ShortURL } : null,
+    student: { StudentID: s.StudentID, Name: s.Name, ParentName: s.ParentName, Phone1: s.ParentPhone1, Phone2: s.ParentPhone2, Email: s.Email || '' },
+    pending: f.pending, next: f.next, institute: settings_().InstituteName };
+}
+function savePayLink_(o) {
+  appendObjs_('PayLinks', [Object.assign({ Status: 'Created', CreatedAt: now_(), PaidAt: '', PaymentRef: '', PayID: '' }, o)]);
+  return { ok: true };
+}
+function recordOnlinePayment_(a) {
+  const rows = readTable_('PayLinks');
+  const row = rows.find(function (x) { return (a.LinkID && x.LinkID === a.LinkID) || (a.RzpID && x.RzpID === a.RzpID); });
+  if (!row) return { ignored: 'unknown link' };
+  if (row.Status === 'Paid') return { already: true };
+  if (!readTable_('Students').some(function (x) { return x.StudentID === row.StudentID; })) { row.Status = 'Paid (student deleted)'; updateObj_('PayLinks', row); return { ignored: 'student deleted' }; }
+  let amt = money_(a.Amount) > 0 ? money_(a.Amount) : money_(row.Amount);
+  const who = { username: 'razorpay', name: 'Razorpay (online)' };
+  let late = Math.min(money_(row.LateFee), amt);
+  if (late > 0) {                                   // pay the late fees first, oldest first
+    const pl = purchaseList_(readTable_('Purchases').filter(function (x) { return x.StudentID === row.StudentID; }), readTable_('Payments').filter(function (x) { return x.StudentID === row.StudentID; }))
+      .filter(function (p) { return p.Type === 'Late fee' && p.Pending > 0; }).sort(function (x, y) { return String(x.Date).localeCompare(String(y.Date)); });
+    pl.forEach(function (p) { const d = Math.min(p.Pending, late); if (d <= 0) return; late -= d; amt -= d;
+      addPayment_({ StudentID: row.StudentID, Amount: d, Mode: 'Razorpay', Towards: 'Purchase', PurchaseID: p.PurchaseID, Reference: a.PaymentID || row.RzpID, Note: 'Late fee paid online', EnteredBy: 'Razorpay (online)' }, who); });
+  }
+  const pay = amt > 0 ? addPayment_({ StudentID: row.StudentID, Amount: amt, Mode: 'Razorpay', Towards: row.Towards, PurchaseID: row.PurchaseID, Reference: a.PaymentID || row.RzpID,
+    Note: 'Paid online – ' + row.Label, EnteredBy: 'Razorpay (online)' }, who).payment : { PayID: '' };
+  row.Status = 'Paid'; row.PaidAt = now_(); row.PaymentRef = a.PaymentID || ''; row.PayID = pay.PayID;
+  updateObj_('PayLinks', row);
+  return { ok: true, payment: pay };
+}
+function payLinks_() {
+  const names = {}; readTable_('Students').forEach(function (s) { names[s.StudentID] = s.Name; });
+  return readTable_('PayLinks').map(function (x) { return Object.assign({}, x, { Name: names[x.StudentID] || x.StudentID }); })
+    .sort(function (a, b) { return String(b.CreatedAt).localeCompare(String(a.CreatedAt)); }).slice(0, 300);
 }
 function logReminder_(a, u) {
   if (!readTable_('Students').some(function (x) { return x.StudentID === a.StudentID; })) throw new Error('Student not found');
@@ -2564,7 +2849,9 @@ function saveOnlineClass_(a, u) {
   if (a.Day !== undefined) cl.Day = a.Day;
   if (a.Topic !== undefined) cl.Topic = a.Topic;
   const days = num_(settings_().RecordingDays, 30);
-  if (a.file && a.file.data) {
+  if (a.DriveFileId && a.RecordingURL) {
+    cl.RecordingURL = String(a.RecordingURL); cl.RecordingFileId = 'gdrive:' + a.DriveFileId; cl.ExpiresOn = addDays_(cl.Date, days);
+  } else if (a.file && a.file.data) {
     const url = saveFile_({ data: a.file.data, mime: a.file.mime || 'video/mp4', name: cl.Date + ' ' + (b.Name || '') + ' recording' }, 'Online Recordings');
     cl.RecordingURL = url; cl.RecordingFileId = fileId_(url); cl.ExpiresOn = addDays_(cl.Date, days);
   } else if (a.RecordingURL !== undefined && String(a.RecordingURL).trim() !== cl.RecordingURL) {
@@ -2595,15 +2882,17 @@ function cleanupRecordings() {
   const today = today_();
   let me = '';
   try { me = Session.getEffectiveUser().getEmail(); } catch (e) { }
+  const drive = [];
   readTable_('OnlineClasses').filter(function (x) { return x.RecordingURL && x.ExpiresOn && x.ExpiresOn < today; }).forEach(function (x) {
     const id = x.RecordingFileId || fileId_(x.RecordingURL);
-    if (id) {
+    if (/^gdrive:/.test(id)) drive.push(id.slice(7));
+    else if (id) {
       try { const f = DriveApp.getFileById(id); if (x.RecordingFileId || (me && f.getOwner() && f.getOwner().getEmail() === me)) f.setTrashed(true); } catch (e) { /* not ours or already gone */ }
     }
     x.RecordingURL = ''; x.RecordingFileId = ''; x.Status = 'Completed';
     updateObj_('OnlineClasses', x);
   });
-  return 'done';
+  return { done: true, drive: drive };
 }
 /** Everything the online student (or parent) sees: batch, join link, day-by-day lock, recordings, tests. */
 function onlineHome_(a, u) {
@@ -2616,7 +2905,7 @@ function onlineHome_(a, u) {
   const cls = b ? (c.oclsBy[b.BatchID] || []).slice().sort(function (x, y) { return x.Date < y.Date ? 1 : -1; }) : [];
   const days = (c.curBy[lv.LevelID] || []).slice().sort(function (x, y) { return Number(x.Day) - Number(y.Day); }).map(function (d) {
     const locked = Number(d.Day) > ts.unlockedUpTo;
-    const recs = cls.filter(function (x) { return Number(x.Day) === Number(d.Day) && x.RecordingURL && (!x.ExpiresOn || x.ExpiresOn >= c.today); })
+    const recs = cls.filter(function (x) { return Number(x.Day) === Number(d.Day) && x.RecordingURL && joined[x.ClassID] && (!x.ExpiresOn || x.ExpiresOn >= c.today); })
       .map(function (x) { return { Date: x.Date, URL: locked ? '' : x.RecordingURL, ExpiresOn: x.ExpiresOn, DaysLeft: x.ExpiresOn ? daysBetween_(c.today, x.ExpiresOn) : null, Joined: !!joined[x.ClassID] }; });
     return { Day: Number(d.Day), Topic: d.Topic, Outcome: d.Outcome, HasMaterial: !!d.MaterialURL, LevelID: lv.LevelID, locked: locked,
       slidesOpen: !locked || c.st.OnlineLockSlides === 'No',
@@ -2732,11 +3021,351 @@ function absentees_(a, u) {
   return { from: from, to: to, total: list.length, attended: attended, rows: rows.sort(byName_) };
 }
 
+
+/* ======================= CUSTOM ADMISSION FIELDS ======================= */
+
+/** Extra fields the super admin added to the admission form: [{ Key, Label, Type, Options, Required }]. */
+function customFields_(st) {
+  try { const l = JSON.parse((st || settings_()).CustomFields || '[]'); return Array.isArray(l) ? l : []; } catch (e) { return []; }
+}
+function saveCustomFields_(a) {
+  const seen = {};
+  const list = (a.fields || []).map(function (f, i) {
+    const label = String(f.Label || '').trim();
+    if (!label) throw new Error('Field ' + (i + 1) + ' needs a name');
+    let key = String(f.Key || '').trim() || ('cf_' + key_(label).slice(0, 20));
+    if (!/^[\w]{1,40}$/.test(key)) key = 'cf_' + uid_().slice(0, 6).toLowerCase();
+    while (seen[key]) key = key + '_2';
+    seen[key] = 1;
+    const type = ['text', 'email', 'phone', 'number', 'date', 'select', 'textarea'].indexOf(f.Type) >= 0 ? f.Type : 'text';
+    const options = type === 'select' ? list_(f.Options).join(',') : '';
+    if (type === 'select' && !options) throw new Error('"' + label + '" is a drop-down: add the choices, separated by commas');
+    return { Key: key, Label: label, Type: type, Options: options, Required: !!f.Required };
+  });
+  setSetting_('CustomFields', JSON.stringify(list));
+  return { fields: list };
+}
+/** Checks the values of the extra fields and returns the JSON to store on the student. */
+function extraJson_(vals, old) {
+  let cur = {};
+  try { cur = old ? JSON.parse(old) : {}; } catch (e) { cur = {}; }
+  customFields_().forEach(function (f) {
+    if (vals[f.Key] === undefined) return;
+    const v = String(vals[f.Key] === null ? '' : vals[f.Key]).trim();
+    if (!v && f.Required) throw new Error('"' + f.Label + '" is required');
+    if (v && f.Type === 'email' && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) throw new Error('"' + f.Label + '" is not a valid email');
+    if (v && f.Type === 'phone' && String(v).replace(/\D/g, '').length < 8) throw new Error('"' + f.Label + '" is not a valid phone number');
+    if (v && f.Type === 'number' && isNaN(Number(v))) throw new Error('"' + f.Label + '" must be a number');
+    if (v && f.Type === 'date') { const d = toIsoDate_(v); if (!d) throw new Error('"' + f.Label + '" is not a valid date'); cur[f.Key] = d; return; }
+    cur[f.Key] = v.slice(0, 1000);
+  });
+  return JSON.stringify(cur);
+}
+
+/* ======================= PROJECTS & PPTs REPORT ======================= */
+
+/** Every project / PPT given: who gave it, to whom, and where it stands. */
+function tasksReport_(a) {
+  a = a || {};
+  const today = today_(), names = {}, studs = {};
+  readTable_('Users').forEach(function (u) { names[u.Username] = { Name: u.Name || u.Username, Role: u.Role }; });
+  readTable_('Students').forEach(function (s) { studs[s.StudentID] = s; });
+  const rows = readTable_('Tasks').filter(function (t) {
+    return (!a.From || t.AssignedDate >= a.From) && (!a.To || t.AssignedDate <= a.To) && (!a.Teacher || t.Teacher === a.Teacher) && (!a.Type || t.Type === a.Type);
+  }).map(function (t) {
+    const s = studs[t.StudentID] || {}, n = names[t.Teacher] || { Name: t.Teacher || '-', Role: '' };
+    const state = t.Status === 'Completed' ? 'Completed' : t.DueDate && t.DueDate < today ? 'Late' : 'Pending';
+    return { TaskID: t.TaskID, AssignedDate: t.AssignedDate, DueDate: t.DueDate, Type: t.Type, Topic: t.Topic, StudentID: t.StudentID, Student: s.Name || t.StudentID,
+      StudentMode: modeOf_(s), Teacher: t.Teacher, TeacherName: n.Name, TeacherRole: ROLE_NAMES[n.Role] || n.Role, Status: t.Status, State: state,
+      CompletedDate: t.CompletedDate || '', Reassigned: t.Reassigned, InClass: t.SessionID ? 'Yes' : 'No' };
+  }).sort(function (x, y) { return x.AssignedDate < y.AssignedDate ? 1 : -1; });
+  const byT = {};
+  rows.forEach(function (r) {
+    const b = byT[r.Teacher] = byT[r.Teacher] || { Teacher: r.Teacher, Name: r.TeacherName, Role: r.TeacherRole, Project: 0, PPT: 0, Completed: 0, Pending: 0, Late: 0 };
+    b[r.Type] = (b[r.Type] || 0) + 1; b[r.State]++;
+  });
+  return { rows: rows, byTrainer: Object.keys(byT).map(function (k) { return byT[k]; }).sort(function (x, y) { return (y.Project + y.PPT) - (x.Project + x.PPT); }) };
+}
+
+/* ======================= ANALYTICS (pie charts) ======================= */
+
+function analytics_(a) {
+  a = a || {};
+  const c = ctx_(), fc = feeCtx_(), today = c.today;
+  const inPeriod = function (s) { const d = s.AdmissionDate || s.JoinDate || ''; return (!a.From || d >= a.From) && (!a.To || d <= a.To); };
+  let studs = c.students.filter(function (s) { return (!a.StudentMode || modeOf_(s) === a.StudentMode) && (!a.CourseID || s.CourseID === a.CourseID) && inPeriod(s); });
+  const all = studs;
+  const statusF = a.Status === 'All' ? null : (a.Status || 'Active');
+  const pick = statusF ? all.filter(function (s) { return s.Status === statusF; }) : all;
+  const inc = function (m, k, n) { k = k || 'Not set'; m[k] = (m[k] || 0) + (n === undefined ? 1 : n); };
+  const mem = {}, people = {};
+  const incS = function (cid, m, k, id) { inc(m, k); k = k || 'Not set'; mem[cid] = mem[cid] || {}; (mem[cid][k] = mem[cid][k] || []).push(id); };
+  const out = { counts: {}, students: all.length, scope: pick.length, filters: { Status: statusF || 'All' } };
+  const status = {}, mode = {}, course = {}, source = {}, feeState = {}, feeDue = {}, feeAmt = {}, items = {}, late = {}, att = {}, level = {}, tasks = {}, payModes = {}, closer = {}, test = {};
+  all.forEach(function (s) { incS('status', status, s.Status || 'Active', s.StudentID); people[s.StudentID] = [s.Name, s.ParentPhone1, (c.courseMap[s.CourseID] || {}).Name || '', s.Status]; });
+  ['Active', 'Discontinued', 'Completed', 'On hold'].forEach(function (k) { status[k] = status[k] || 0; });
+  const ids = {};
+  pick.forEach(function (s) {
+    ids[s.StudentID] = 1;
+    incS('mode', mode, modeOf_(s), s.StudentID);
+    incS('course', course, (c.courseMap[s.CourseID] || {}).Name, s.StudentID);
+    incS('source', source, s.Source, s.StudentID);
+    const fr = feeRow_(s, fc);
+    incS('closer', closer, fr.ClosedByName || 'Not set', s.StudentID);
+    if (fr.State === 'No fee plan') incS('feeState', feeState, 'No fee plan', s.StudentID);
+    else if (!fr.Pending) incS('feeState', feeState, 'Fully paid', s.StudentID);
+    else if (fr.Paid > 0) incS('feeState', feeState, 'Partly paid', s.StudentID);
+    else incS('feeState', feeState, 'Not paid', s.StudentID);
+    if (fr.State !== 'No fee plan') {
+      if (!fr.Pending) incS('feeDue', feeDue, 'Fully paid', s.StudentID);
+      else if (fr.Overdue) incS('feeDue', feeDue, 'Overdue', s.StudentID);
+      else if (fr.Next && fr.Next.Due && fr.Next.Due <= addDays_(today, 7)) incS('feeDue', feeDue, 'Due in 7 days', s.StudentID);
+      else incS('feeDue', feeDue, 'On track', s.StudentID);
+    }
+    inc(feeAmt, 'Collected', fr.Paid > fr.Total ? fr.Total : fr.Paid);
+    inc(feeAmt, 'Overdue', fr.Overdue);
+    inc(feeAmt, 'Not yet due', Math.max(0, fr.Pending - fr.Overdue));
+    purchaseList_(fc.purch[s.StudentID] || [], fc.pays[s.StudentID] || []).forEach(function (p) {
+      if (p.Type === 'Late fee') {
+        if (!p.Amount && /removed|waived/i.test(p.Note || '')) out.lateRemoved = (out.lateRemoved || 0) + 1;
+        else { inc(late, 'Collected', p.Paid); inc(late, 'Pending', p.Pending); }
+      } else { inc(items, 'Paid', p.Paid); inc(items, 'Pending', p.Pending); }
+    });
+    const sm = summarize_(s, c);
+    if (s.Status === 'Active') {
+      incS('att', att, sm.attFlag || 'Regular', s.StudentID);
+      incS('test', test, sm.TestResult === 'Pass' ? 'Passed' : sm.Overdue ? 'Test overdue' : sm.DaysLeft !== null && sm.DaysLeft <= 14 ? 'Test in 14 days' : 'In progress', s.StudentID);
+    }
+    incS('level', level, (sm.Course || '') + ' · ' + sm.LevelName, s.StudentID);
+  });
+  readTable_('Tasks').forEach(function (t) {
+    if (!ids[t.StudentID]) return;
+    inc(tasks, t.Status === 'Completed' ? 'Completed' : t.DueDate && t.DueDate < today ? 'Late' : 'Pending');
+  });
+  const from = a.From || addDays_(today, -30), to = a.To || today;
+  readTable_('Payments').forEach(function (p) {
+    if (!ids[p.StudentID] || p.Date < from || p.Date > to) return;
+    inc(payModes, p.Mode || 'Other', money_(p.Amount));
+  });
+  const toList = function (m, money) {
+    return Object.keys(m).map(function (k) { return { Name: k, Value: money ? Math.round(m[k]) : m[k] }; }).filter(function (x) { return x.Value > 0 || !money; })
+      .sort(function (x, y) { return y.Value - x.Value; });
+  };
+  out.charts = [
+    { id: 'status', title: 'Students by status', note: 'All students in the filter', data: ['Active', 'Discontinued', 'Completed', 'On hold'].map(function (k) { return { Name: k, Value: status[k] }; }).concat(toList(status).filter(function (x) { return ['Active', 'Discontinued', 'Completed', 'On hold'].indexOf(x.Name) < 0; })) },
+    { id: 'feeState', title: 'Course fee: paid or not', data: toList(feeState) },
+    { id: 'feeDue', title: 'Fee due status', data: toList(feeDue) },
+    { id: 'feeAmt', title: 'Course fee amount', money: true, data: toList(feeAmt, true) },
+    { id: 'items', title: 'Kits & components amount', money: true, data: toList(items, true) },
+    { id: 'late', title: 'Late fees', money: true, note: out.lateRemoved ? out.lateRemoved + ' late fee' + (out.lateRemoved > 1 ? 's' : '') + ' removed' : '', data: toList(late, true) },
+    { id: 'mode', title: 'Offline vs online', data: toList(mode) },
+    { id: 'att', title: 'Attendance (active students)', data: toList(att) },
+    { id: 'test', title: 'Level test status (active)', data: toList(test) },
+    { id: 'tasks', title: 'Projects & PPTs', unit: 'projects / PPTs', data: toList(tasks) },
+    { id: 'course', title: 'Students by course', data: toList(course) },
+    { id: 'level', title: 'Students by level', data: toList(level) },
+    { id: 'source', title: 'How they found us', data: toList(source) },
+    { id: 'closer', title: 'Admissions closed by', data: toList(closer) },
+    { id: 'payModes', title: a.From || a.To ? 'Payments by mode (' + from + ' to ' + to + ')' : 'Payments by mode (last 30 days)', money: true, data: toList(payModes, true) },
+  ];
+  out.charts.forEach(function (ch) { if (mem[ch.id]) ch.members = mem[ch.id]; });
+  out.people = people;
+  out.courses = Object.keys(c.courseMap).map(function (k) { return { CourseID: k, Name: c.courseMap[k].Name }; });
+  return out;
+}
+
+/* ======================= DATA MANAGER (super admin: add / edit / delete any record) ======================= */
+
+const DM_READONLY_ = ['AuditLog'];
+function dmTable_(t) {
+  if (!SCHEMA[t]) throw new Error('Unknown table');
+  return t;
+}
+function dmTables_() {
+  return Object.keys(SCHEMA).map(function (t) { return { Name: t, Columns: SCHEMA[t], Count: readTable_(t).length, ReadOnly: DM_READONLY_.indexOf(t) >= 0 }; });
+}
+function dmRows_(a) {
+  const t = dmTable_(a.Table), q = String(a.q || '').toLowerCase().trim();
+  let rows = readTable_(t).map(clean_);
+  if (q) rows = rows.filter(function (r) { return SCHEMA[t].some(function (h) { return String(r[h] || '').toLowerCase().indexOf(q) >= 0; }); });
+  const total = rows.length, off = Math.max(0, num_(a.Offset, 0)), lim = Math.min(500, Math.max(1, num_(a.Limit, 100)));
+  rows.reverse();                                   // newest first
+  return { Table: t, Columns: SCHEMA[t], total: total, rows: rows.slice(off, off + lim), offset: off };
+}
+/** Finds the stored row that has exactly the values the screen showed (so the right row is changed). */
+function dmFind_(t, orig) {
+  const r = readTable_(t).find(function (x) { return SCHEMA[t].every(function (h) { return String(x[h] || '') === String(orig[h] === undefined || orig[h] === null ? '' : orig[h]); }); });
+  if (!r) throw new Error('This record was changed by someone else. Reload and try again.');
+  return r;
+}
+function dmSave_(a) {
+  const t = dmTable_(a.Table);
+  if (DM_READONLY_.indexOf(t) >= 0) throw new Error('The change log cannot be edited');
+  const cols = SCHEMA[t], v = a.row || {}, o = {};
+  cols.forEach(function (h) { o[h] = String(v[h] === undefined || v[h] === null ? '' : v[h]).trim(); });
+  const k = cols[0], keyUnique = ['StudentID', 'Username', 'Key', 'CourseID', 'LevelID', 'ProductID', 'BatchID', 'ClassID', 'PayID', 'PurchaseID', 'TaskID', 'EntryID',
+    'CommentID', 'RecordID', 'SessionID', 'MarkID', 'AttemptID', 'AnnID', 'LinkID', 'ReminderID', 'QID', 'ModuleID', 'LogID'].indexOf(k) >= 0
+    && ['Attendance', 'OnlineAttendance', 'Curriculum'].indexOf(t) < 0;
+  if (a.orig) {
+    const r = dmFind_(t, a.orig);
+    if (keyUnique && o[k] !== r[k] && readTable_(t).some(function (x) { return x !== r && x[k] === o[k]; })) throw new Error(k + ' "' + o[k] + '" already exists');
+    cols.forEach(function (h) { r[h] = o[h]; });
+    updateObj_(t, r);
+    return { ok: true, row: clean_(r) };
+  }
+  if (keyUnique) {
+    if (!o[k]) o[k] = t === 'Students' ? nextId_('S', readTable_(t).map(function (x) { return x.StudentID; })) : uid_();
+    if (readTable_(t).some(function (x) { return x[k] === o[k]; })) throw new Error(k + ' "' + o[k] + '" already exists');
+  }
+  appendObjs_(t, [o]);
+  return { ok: true, row: o };
+}
+function dmDelete_(a) {
+  const t = dmTable_(a.Table);
+  if (DM_READONLY_.indexOf(t) >= 0) throw new Error('The change log cannot be deleted');
+  if (t === 'Students') { const r = dmFind_(t, a.orig); return deleteStudent_({ StudentID: r.StudentID }); }
+  const r = dmFind_(t, a.orig);
+  if (t === 'Users' && r.Role === 'superadmin') throw new Error('The super admin login cannot be deleted');
+  deleteRows_(t, [r]);
+  return { ok: true };
+}
+
+/* ======================= GOOGLE DRIVE RECORDINGS (used by the Supabase platform) ======================= */
+
+/** Checks the trainer may upload for this class and gives the Drive folder / file names. */
+function drivePrep_(a, u) {
+  const cl = readTable_('OnlineClasses').find(function (x) { return x.ClassID === a.ClassID; });
+  if (!cl) throw new Error('Class not found');
+  if (u.role === 'onlinetrainer' && cl.Trainer !== u.username) throw new Error('This is not your class');
+  if (['admin', 'onlinetrainer'].indexOf(u.role) < 0) throw new Error('Not allowed');
+  const b = readTable_('OnlineBatches').find(function (x) { return x.BatchID === cl.BatchID; }) || {};
+  const st = settings_();
+  return { folder: cl.Date + ' · ' + (b.Name || cl.BatchID), file: cl.Date + ' · ' + (b.Name || cl.BatchID) + ' · Day ' + (cl.Day || '-') + ' ' + (cl.Topic || '') ,
+    old: cl.RecordingFileId || '', root: st.DriveRecFolder || '', rootName: (st.InstituteName || 'Institute') + ' – Class recordings', days: num_(st.RecordingDays, 30) };
+}
+
+/* ======================= LATE FEES, DELETES ======================= */
+/** Adds the late fee (Settings: LateFeePerWeek) for every full week a course-fee payment is overdue. Safe to run many times a day. */
+function applyLateFees_() {
+  const st = settings_(), rate = money_(st.LateFeePerWeek);
+  if (!(rate > 0)) return { added: 0 };
+  let from = toIsoDate_(st.LateFeeFrom);
+  if (!from) { from = today_(); setSetting_('LateFeeFrom', from); }
+  const c = feeCtx_(), have = {}, add = [];
+  readTable_('Purchases').forEach(function (p) { if (p.Type === 'Late fee') have[p.ProductID] = 1; });
+  readTable_('Students').forEach(function (s) {
+    if (s.Status !== 'Active' && s.Status !== 'On hold') return;
+    const f = feeSchedule_(c.plans[s.StudentID], s, c.pays[s.StudentID] || [], c.today);
+    f.items.forEach(function (it) {
+      if (!it.Pending || !it.Due || it.Due >= c.today) return;
+      const start = it.Due > from ? it.Due : from, weeks = Math.floor(daysBetween_(start, c.today) / 7);
+      for (let w = 1; w <= weeks; w++) {
+        const key = s.StudentID + '|LF|' + it.Label + '|' + w;   // one charge per student, installment and week
+        if (have[key]) continue;
+        have[key] = 1;
+        add.push({ PurchaseID: uid_(), StudentID: s.StudentID, Date: addDays_(start, 7 * w), Type: 'Late fee', Item: 'Late fee · ' + it.Label + ' · week ' + w,
+          Amount: rate, Provided: 'Yes', ProvidedDate: '', Note: '', AddedBy: 'auto', ProductID: key, Qty: 1, DueDate: addDays_(start, 7 * w),
+          BillNo: '', EnteredBy: 'Late fee (automatic)' });
+      }
+    });
+  });
+  if (add.length) appendObjs_('Purchases', add);
+  return { added: add.length };
+}
+function removeLateFee_(a, u) {
+  const p = readTable_('Purchases').find(function (x) { return x.PurchaseID === a.PurchaseID && x.Type === 'Late fee'; });
+  if (!p) throw new Error('Late fee not found');
+  if (readTable_('Payments').some(function (x) { return x.PurchaseID === p.PurchaseID; })) throw new Error('This late fee is already paid. Delete that payment first if it was a mistake.');
+  const s = findStudent_(p.StudentID);
+  p.Amount = 0; p.Note = 'Removed by ' + (u.name || u.username) + ' on ' + today_(); updateObj_('Purchases', p);
+  return { ok: true, message: 'Late fee removed for ' + (s ? s.Name : p.StudentID) + ' (' + p.Item + ')' };
+}
+function deletePurchase_(a) {
+  const p = readTable_('Purchases').find(function (x) { return x.PurchaseID === a.PurchaseID; });
+  if (!p) throw new Error('Item not found');
+  if (readTable_('Payments').some(function (x) { return x.PurchaseID === p.PurchaseID; })) throw new Error('Money was already collected for this item. Delete those payments first.');
+  deleteRows_('Purchases', [p]);
+  return { ok: true, message: 'Deleted ' + p.Type + ' “' + p.Item + '” for ' + p.StudentID };
+}
+function deleteProduct_(a) {
+  const p = readTable_('Products').find(function (x) { return x.ProductID === a.ProductID; });
+  if (!p) throw new Error('Product not found');
+  deleteRows_('Products', [p]);
+  return { ok: true, message: 'Deleted product ' + p.Name + ' (bills already made keep their items)', products: readTable_('Products').map(clean_) };
+}
+function deleteOnlineBatch_(a) {
+  const b = readTable_('OnlineBatches').find(function (x) { return x.BatchID === a.BatchID; });
+  if (!b) throw new Error('Batch not found');
+  const studs = readTable_('Students').filter(function (s) { return s.OnlineBatch === b.BatchID; });
+  studs.forEach(function (s) { s.OnlineBatch = ''; updateObj_('Students', s); });
+  deleteRows_('OnlineBatches', [b]);
+  return { ok: true, message: 'Deleted batch ' + b.Name + (studs.length ? ' · ' + studs.length + ' students now need a new batch' : '') };
+}
+
+/* ======================= SUPER ADMIN: permissions, change log, backup ======================= */
+
+const PERM_KEYS_ = ['deleteStudent', 'deletePayment', 'deleteSetup', 'removeLateFee', 'deleteItems'];
+function perms_() {
+  const raw = settings_().Permissions || '{}';   // read outside try: the web version loads tables on demand
+  let p = {}; try { p = JSON.parse(raw); } catch (e) { p = {}; }
+  const out = {}; PERM_KEYS_.forEach(function (k) { out[k] = Array.isArray(p[k]) ? p[k] : (k === 'removeLateFee' ? ['admin', 'manager'] : []); });
+  return out;
+}
+function permAllowed_(key, role) { return (perms_()[key] || []).indexOf(role) >= 0; }
+function savePermissions_(a) {
+  const roles = ['admin', 'manager', 'frontdesk', 'teacher', 'onlinetrainer', 'billing'], out = {};
+  PERM_KEYS_.forEach(function (k) { out[k] = (Array.isArray(a[k]) ? a[k] : []).filter(function (r) { return roles.indexOf(r) >= 0; }); });
+  setSetting_('Permissions', JSON.stringify(out));
+  return out;
+}
+const NO_LOG_ = ['logout', 'logReminder', 'logReminders', 'applyLateFees'];
+function auditWrite_(u, action, a, res) {
+  const target = a.StudentID || a.Username || a.PayID || a.PurchaseID || a.CourseID || a.LevelID || a.BatchID || a.SessionID || a.ProductID || a.AnnID || '';
+  const skip = { data: 1, file: 1, photo: 1, rows: 1, values: 1, PIN: 1, confirm: 1, tables: 1 };
+  const parts = [];
+  Object.keys(a).forEach(function (k) {
+    if (skip[k] || a[k] === '' || a[k] === null || a[k] === undefined) return;
+    const v = typeof a[k] === 'object' ? JSON.stringify(a[k]) : String(a[k]);
+    parts.push(k + ': ' + v.slice(0, 80));
+  });
+  if (res && res.message) parts.unshift(String(res.message).slice(0, 160));
+  appendObjs_('AuditLog', [{ LogID: 'L' + Utilities.getUuid().slice(0, 8), At: now_(), Username: u.username, Name: u.name || u.username,
+    Role: u.superadmin ? 'superadmin' : u.role, Action: action, Target: String(target).slice(0, 60), Details: parts.join(' · ').slice(0, 600) }]);
+}
+function auditLog_(a) {
+  let rows = readTable_('AuditLog').map(clean_);
+  if (a.From) rows = rows.filter(function (x) { return String(x.At).slice(0, 10) >= a.From; });
+  if (a.To) rows = rows.filter(function (x) { return String(x.At).slice(0, 10) <= a.To; });
+  if (a.User) rows = rows.filter(function (x) { return x.Username === a.User; });
+  if (a.DeletesOnly) rows = rows.filter(function (x) { return /^(delete|remove|restore|clear)/i.test(x.Action); });
+  return rows.sort(function (p, q) { return String(q.At).localeCompare(String(p.At)); }).slice(0, 2000);
+}
+/** One file with every table: download it, keep it, and restore from it on a fresh setup. */
+function exportAll_() {
+  const tables = {};
+  Object.keys(SCHEMA).forEach(function (t) { tables[t] = readTable_(t).map(clean_); });
+  return { app: 'student-progress-tracker', format: 1, exportedAt: now_(), institute: settings_().InstituteName, tables: tables };
+}
+function restoreAll_(a) {
+  const d = a.backup || {};
+  if (d.app !== 'student-progress-tracker' || !d.tables) throw new Error('This is not a Student Tracker backup file');
+  if (String(a.confirm || '') !== 'RESTORE') throw new Error('Type RESTORE to confirm');
+  const counts = {};
+  Object.keys(SCHEMA).forEach(function (t) {
+    if (!Array.isArray(d.tables[t])) return;
+    const old = readTable_(t); if (old.length) deleteRows_(t, old);
+    const rows = d.tables[t].map(function (r) { const o = {}; SCHEMA[t].forEach(function (c) { o[c] = r[c] === undefined ? '' : r[c]; }); return o; });
+    if (rows.length) appendObjs_(t, rows);
+    counts[t] = rows.length;
+  });
+  return { message: 'Backup from ' + (d.exportedAt || '?') + ' restored', counts: counts };
+}
+
 /* ======================= LOGOS ======================= */
 
 /** Logos are small images stored right in Settings (keep them under ~35 KB: the app shrinks them before upload). */
 function saveLogo_(a) {
-  const key = a.kind === 'receipt' ? 'ReceiptLogo' : 'AppLogo';
+  const key = { receipt: 'ReceiptLogo', partner: 'PartnerLogo', seal: 'SealImage' }[a.kind] || 'AppLogo';
   const v = String(a.data || '');
   if (v && !/^data:image\/(png|jpeg|webp|gif);base64,/.test(v)) throw new Error('Upload a PNG or JPG image');
   if (v.length > 48000) throw new Error('Logo is too big. Use a smaller or simpler image.');
@@ -3031,7 +3660,7 @@ function clearDemoData() {
   }
 
   return { api, login, publicInfo, setup, cleanupRecordings, loadDemoData, clearDemoData, SCHEMA, ACTIONS,
-    feeOverview_, settings_, logReminder_, today_ };
+    feeOverview_, settings_, logReminder_, today_, payLinkPrep_, savePayLink_, recordOnlinePayment_, exportAll_, applyLateFees_, drivePrep_, setSetting_ };
 }
 const makeAppFromServices = (s) => makeApp(s.SpreadsheetApp, s.DriveApp, s.Utilities, s.CacheService, s.LockService, s.ScriptApp, s.Session, s.HtmlService, s.Logger, s.PLATFORM);
 
@@ -3045,6 +3674,8 @@ const env = {
   WA_TOKEN: Deno.env.get('WA_TOKEN') || '', WA_PHONE_ID: Deno.env.get('WA_PHONE_ID') || '',
   WA_TEMPLATE: Deno.env.get('WA_TEMPLATE') || 'institute_update', WA_LANG: Deno.env.get('WA_LANG') || 'en',
   AUTO_REMINDERS: Deno.env.get('AUTO_REMINDERS') || '', COUNTRY_CODE: Deno.env.get('COUNTRY_CODE') || '91',
+  RAZORPAY_KEY_ID: Deno.env.get('RAZORPAY_KEY_ID') || '', RAZORPAY_KEY_SECRET: Deno.env.get('RAZORPAY_KEY_SECRET') || '',
+  RAZORPAY_WEBHOOK_SECRET: Deno.env.get('RAZORPAY_WEBHOOK_SECRET') || '',
 };
 const sql = postgres(Deno.env.get('SUPABASE_DB_URL'), { prepare: false, max: 4, idle_timeout: 20 });
 // server key: new projects give SUPABASE_SECRET_KEYS (JSON, key "default"); older ones give SUPABASE_SERVICE_ROLE_KEY
@@ -3081,6 +3712,12 @@ Deno.serve(async (req) => {
   const CORS = corsFor(req);
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   if (req.method !== 'POST') return new Response('Student Progress Tracker is running ✔', { headers: CORS });
+  const rzpSig = req.headers.get('x-razorpay-signature');
+  if (rzpSig) {  // Razorpay webhook: a payment link was paid
+    const raw = await req.text();
+    try { const r = await dispatcher.razorpayWebhook(raw, rzpSig); return new Response(JSON.stringify({ ok: true, r }), { headers: { 'Content-Type': 'application/json' } }); }
+    catch (e) { console.log('razorpay webhook', e && e.message); return new Response(JSON.stringify({ ok: false, error: e && e.message }), { status: /signature|secret/i.test(String(e && e.message)) ? 401 : 500, headers: { 'Content-Type': 'application/json' } }); }
+  }
   let out;
   try { out = { ok: true, result: await dispatcher.handle(await req.json()) }; }
   catch (e) { out = { ok: false, error: (e && e.message) || String(e) }; if (!(e instanceof Error)) console.log(e); }
