@@ -115,7 +115,62 @@ fieldset{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margi
  .btn{padding:10px 14px}.btn.sm{padding:7px 10px}
  .flexsp{align-items:flex-start}
 }
+
+/* ===== Premium theme v7 ===== */
+:root{--bg:#f4f6fb;--card:#fff;--ink:#111827;--mute:#4b5563;--line:#e5e7eb;--pri:#1d4ed8;--pri2:#e8eefc;--ok:#15803d;--okb:#dcfce7;--warn:#b45309;--warnb:#fef3c7;--bad:#b91c1c;--badb:#fee2e2;--r:16px;--side:268px}
+body{font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-size:14.5px;-webkit-font-smoothing:antialiased}
+h2{font-size:22px;font-weight:700;letter-spacing:-.01em}h3{font-size:16px;font-weight:650}
+.card{border:0;border-radius:var(--r);box-shadow:0 1px 2px rgba(17,24,39,.05),0 4px 16px rgba(17,24,39,.04);padding:18px}
+.stat{border:0;border-radius:14px;box-shadow:0 1px 2px rgba(17,24,39,.05),0 4px 14px rgba(17,24,39,.04);padding:14px}
+.btn{border-radius:10px;padding:10px 16px;min-height:40px;font-weight:600;letter-spacing:.005em;transition:filter .15s}
+.btn:hover{filter:brightness(.95)}.btn.sm{min-height:32px;padding:6px 11px;border-radius:9px}
+.btn.sec{border-color:#d1d5db}.btn.wa{background:#16a34a}
+input,select,textarea{border-radius:10px;border-color:#c7cbd3;min-height:42px}
+input:focus,select:focus,textarea:focus{outline:2px solid #93c5fd;outline-offset:1px;border-color:var(--pri)}
+.tbl th{font-size:11.5px;text-transform:uppercase;letter-spacing:.04em;color:#6b7280}
+.tbl td{border-bottom-color:#f1f2f6;padding:10px 8px}
+.chip{border-radius:999px;padding:3px 9px}
+.modal-box{border-radius:20px;padding:22px}
+.toast{background:#111827;border-radius:12px}
+.login{border:0;border-radius:20px;box-shadow:0 10px 40px rgba(17,24,39,.08);padding:30px}
+.seg button{border-radius:999px}
+/* app frame */
+.app{display:flex;min-height:100vh}
+.side{width:var(--side);flex:0 0 var(--side);background:#fff;border-right:1px solid var(--line);position:sticky;top:0;height:100vh;overflow-y:auto;display:flex;flex-direction:column}
+.brand2{display:flex;align-items:center;gap:10px;padding:16px;border-bottom:1px solid var(--line)}
+.brand2 img{width:40px;height:40px;object-fit:contain;border-radius:10px;background:#fff}
+.brand2 .bn{font-weight:700;font-size:15px;line-height:1.2}.brand2 .bp{font-size:12px;color:var(--mute)}
+.navg{padding:10px 10px 20px;display:flex;flex-direction:column;gap:4px}
+.navg details{border-radius:12px}.navg summary{list-style:none;cursor:pointer}.navg summary::-webkit-details-marker{display:none}
+.navg .gh{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:12px;font-weight:600;font-size:14px;color:var(--ink);min-height:44px;background:none;border:0;width:100%;text-align:left;font-family:inherit}
+.navg .gh:hover{background:#f3f4f6}.navg .gh.on{background:var(--pri2);color:var(--pri)}
+.navg .gi{width:32px;height:32px;border-radius:9px;display:flex;align-items:center;justify-content:center;flex:0 0 32px}
+.navg .chev{margin-left:auto;transition:transform .15s;color:#6b7280}.navg details[open] .chev{transform:rotate(180deg)}
+.navg .items{display:flex;flex-direction:column;padding:2px 0 6px 42px}
+.navg .items button{border:0;background:none;text-align:left;padding:9px 10px;border-radius:9px;font:inherit;font-size:14px;color:#374151;cursor:pointer;min-height:40px}
+.navg .items button:hover{background:#f3f4f6}.navg .items button.on{background:var(--pri2);color:var(--pri);font-weight:600}
+.mainwrap{flex:1;min-width:0;display:flex;flex-direction:column}
+.hdr.topbar{position:sticky;top:0;z-index:20;background:rgba(255,255,255,.92);backdrop-filter:saturate(1.4) blur(8px);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px;padding:10px 20px;min-height:64px}
+.iconbtn{width:44px;height:44px;flex:0 0 44px;border-radius:12px;border:1px solid #d1d5db;background:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;color:var(--ink)}
+.iconbtn:disabled{opacity:.35;cursor:default}
+.topbar .ttl{flex:1;min-width:0}.topbar .crumb{font-size:12px;color:var(--mute)}.topbar .pt{font-size:18px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.topbar .whoami{text-align:right;font-size:13px;line-height:1.3}.topbar .whoami span{color:var(--mute);font-size:12px}
+.topbar .mlogo{display:none;width:36px;height:36px;object-fit:contain;border-radius:9px}
+#main{max-width:1180px;width:100%;margin:0 auto;padding:22px}
+#menu{align-items:stretch;justify-content:flex-start}
+#menu .sheet{width:min(360px,88vw);max-height:none;height:100%;border-radius:0 20px 20px 0;padding:0;display:flex;flex-direction:column}
+.menubtn{display:none}
+@media(max-width:900px){
+ .side{display:none}.menubtn{display:flex}.topbar .whoami,.topbar .logoutbtn{display:none}
+ .hdr.topbar{padding:8px 12px;min-height:60px}.topbar .pt{font-size:17px}
+ #main{padding:14px 12px 28px}
+ .tbl tr{border:0;border-radius:14px;box-shadow:0 1px 2px rgba(17,24,39,.05),0 4px 14px rgba(17,24,39,.04)}
+ .tbl td{padding:6px 0 6px 40%;border:0}.tbl td::before{top:6px}.tbl td[data-l=""],.tbl td:not([data-l]){padding-left:0}
+ #menusheet .brand2{border-bottom:0}#menusheet>.flexsp{border-bottom:1px solid var(--line)}
+ .btn{min-height:44px}.btn.sm{min-height:38px}
+}
 </style>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#18213a">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -151,7 +206,7 @@ fieldset{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margi
 <div id="busy" class="busy hidden"><div class="spin"></div></div>
 <div id="toast" class="toast hidden"></div>
 <div id="dlg" class="modal hidden" style="z-index:75"></div>
-<div id="menu" class="hidden" onclick="if(event.target===this)this.classList.add('hidden')"><div class="sheet"><div class="flexsp" style="margin-bottom:10px"><b>Menu</b><button class="btn sec sm" onclick="$('#menu').classList.add('hidden')">Close</button></div><div class="tiles" id="tiles"></div></div></div>
+<div id="menu" class="hidden" onclick="if(event.target===this)this.classList.add('hidden')"><div class="sheet" id="menusheet"></div></div>
 <div id="viewer" class="hidden" oncontextmenu="return false" ondragstart="return false"><div class="vbar"><b id="vtitle" style="flex:1"></b><span class="small">🔒 View only</span><button class="btn sec sm" onclick="closeViewer()">Close</button></div>
  <div id="vpages"></div><div id="shield" onclick="unshield()"><b style="font-size:22px">🔒 Protected content</b><span>Tap to continue viewing</span></div></div>
 <div id="modal" class="modal hidden" onclick="if(event.target===this)closeModal()"><div class="modal-box"><button class="x" onclick="closeModal()">×</button><div id="modalBody"></div></div></div>
@@ -242,7 +297,7 @@ const val = id => { const e = document.getElementById(id); return e ? e.value.tr
 const course = id => S.boot.courses.find(c => c.CourseID === id) || { Name: '?', levels: [] };
 const level = (cid, no) => course(cid).levels.find(l => String(l.LevelNo) === String(no)) || { Name: 'Level ' + no, days: [] };
 const levelOpts = (cid, sel) => opts(course(cid).levels.map(l => [l.LevelNo, l.LevelNo + '. ' + l.Name]), sel);
-const ROLE = { admin: 'Admin', manager: 'Manager', frontdesk: 'Front desk', teacher: 'Trainer', onlinetrainer: 'Online tutor', billing: 'Billing counter', parent: 'Parent', student: 'Student' };
+const ROLE = { superadmin: 'Super admin', admin: 'Admin', manager: 'Manager', frontdesk: 'Front desk', teacher: 'Trainer', onlinetrainer: 'Online tutor', billing: 'Billing counter', parent: 'Parent', student: 'Student' };
 const isMgmt = () => ['admin', 'manager'].includes(S.user.role), isSales = () => ['admin', 'manager', 'frontdesk'].includes(S.user.role);
 const rs = n => '₹' + Number(n || 0).toLocaleString('en-IN');
 const moneyCell = n => `<span class="money">${rs(n)}</span>`;
@@ -310,11 +365,11 @@ const tbl = (rows, cols, empty) => `<div class="scroll"><table class="tbl"><tr>$
 async function start() {
   S.token = load('tok');
   if (S.token) { try { await boot(); return; } catch (e) { S.token = null; } }
-  let name = 'Student Progress Tracker', logo = '';
-  try { const pi = await run('publicInfo'); name = pi.name; logo = pi.logo || ''; } catch (e) {}
+  let name = 'Student Progress Tracker', logo = '', pname = '', plogo = '';
+  try { const pi = await run('publicInfo'); name = pi.name; logo = pi.logo || ''; pname = pi.partnerName || ''; plogo = pi.partnerLogo || ''; } catch (e) {}
   $('#app').innerHTML = `<form class="login" onsubmit="doLogin(event)">
-    ${logo ? `<img src="${esc(logo)}" alt="logo" style="max-height:80px;max-width:200px;display:block;margin:0 auto 12px">` : ''}
-    <h1 style="text-align:center">${esc(name)}</h1><p class="muted" style="text-align:center">Sign in with your ID and PIN</p>
+    <div style="display:flex;justify-content:center;align-items:center;gap:14px;margin-bottom:12px">${logo ? `<img src="${esc(logo)}" alt="" style="max-height:70px;max-width:150px">` : ''}${plogo ? `<img src="${esc(plogo)}" alt="" style="max-height:70px;max-width:150px">` : ''}</div>
+    <h1 style="text-align:center">${esc(name)}</h1>${pname ? `<p class="muted" style="text-align:center;margin:2px 0 0">in collaboration with ${esc(pname)}</p>` : ''}<p class="muted" style="text-align:center">Sign in with your ID and PIN</p>
     <div class="row" style="flex-direction:column;align-items:stretch">
       <label>ID / username<input id="lu" autocomplete="username" autocapitalize="none" required></label>
       <label>PIN / password<input id="lp" type="password" inputmode="numeric" autocomplete="current-password" required></label>
@@ -327,7 +382,7 @@ async function doLogin(ev) {
   catch (e) { toast((e.message || String(e)).replace(/^Error:\s*/, ''), true); }
   finally { busy(-1); }
 }
-async function boot() { S.boot = await call('bootstrap'); S.user = S.boot.user; S.cache = {}; shell(); }
+async function boot() { S.boot = await call('bootstrap'); S.user = S.boot.user; if (S.user.role === 'superadmin') { S.user.role = 'admin'; S.user.superadmin = true; } S.cache = {}; shell(); }
 async function reboot() { S.boot = await call('bootstrap'); }
 async function logout(silent) {
   window.onbeforeunload = null;
@@ -335,53 +390,130 @@ async function logout(silent) {
   S.token = null; store('tok', null); start();
 }
 const NAV = {
-  admin: [['dash', 'Dashboard'], ['students', 'Students'], ['fees', 'Fees'], ['billing', 'Billing'], ['records', 'Billing records'], ['reminders', 'Reminders'],
-    ['collections', 'Collections'], ['marketing', 'Admissions'], ['absent', 'Who didn\'t come'], ['leaders', 'Top performers'], ['announce', 'Announcements'],
-    ['marks', 'Module marks'], ['online', 'Online batches'], ['classes', 'Classes'], ['trainers', 'Trainers'], ['courses', 'Courses'], ['products', 'Products'],
-    ['tests', 'Major Test'], ['reports', 'Reports'], ['users', 'Logins'], ['settings', 'Settings']],
-  manager: [['dash', 'Dashboard'], ['students', 'Students'], ['fees', 'Fees'], ['billing', 'Billing'], ['records', 'Billing records'], ['reminders', 'Reminders'],
-    ['collections', 'Collections'], ['marketing', 'Admissions'], ['absent', 'Who didn\'t come'], ['leaders', 'Top performers'], ['announce', 'Announcements'],
-    ['marks', 'Module marks'], ['online', 'Online batches'], ['classes', 'Classes'], ['trainers', 'Trainers'], ['tests', 'Major Test'], ['reports', 'Reports']],
-  frontdesk: [['fees', 'Students & Fees'], ['billing', 'Billing'], ['records', 'Billing records'], ['reminders', 'Reminders'], ['collections', 'Collections'],
-    ['marketing', 'Admissions'], ['absent', 'Who didn\'t come']],
-  teacher: [['myclass', 'My Class'], ['history', 'My Classes'], ['mycourses', 'My Courses'], ['marks', 'Module marks'], ['absent', 'Who didn\'t come'],
-    ['leaders', 'Top performers'], ['billing', 'Billing'], ['students', 'Students'], ['tests', 'Major Test']],
-  onlinetrainer: [['obatches', 'My batches'], ['oclasses', 'Class history'], ['students', 'My students'], ['mycourses', 'My Courses'], ['marks', 'Module marks'],
-    ['absent', 'Who didn\'t join'], ['leaders', 'Top performers']],
+  admin: [['dash', 'Dashboard'], ['students', 'All students'], ['fees', 'Fees & payments'], ['reminders', 'Fee reminders'], ['billing', 'New bill'], ['records', 'Billing records'],
+    ['collections', 'Collections'], ['marketing', 'Admissions report'], ['absent', 'Missed classes'], ['leaders', 'Leaderboard'], ['announce', 'Announcements'],
+    ['marks', 'Module marks'], ['online', 'Online batches'], ['classes', 'All classes'], ['trainers', 'Trainers'], ['courses', 'Courses & curriculum'], ['products', 'Products & kits'],
+    ['tests', 'Major test'], ['reports', 'Reports'], ['users', 'Logins & PINs'], ['settings', 'Settings']],
+  manager: [['dash', 'Dashboard'], ['students', 'All students'], ['fees', 'Fees & payments'], ['reminders', 'Fee reminders'], ['billing', 'New bill'], ['records', 'Billing records'],
+    ['collections', 'Collections'], ['marketing', 'Admissions report'], ['absent', 'Missed classes'], ['leaders', 'Leaderboard'], ['announce', 'Announcements'],
+    ['marks', 'Module marks'], ['online', 'Online batches'], ['classes', 'All classes'], ['trainers', 'Trainers'], ['tests', 'Major test'], ['reports', 'Reports']],
+  frontdesk: [['fees', 'Students & fees'], ['reminders', 'Fee reminders'], ['billing', 'New bill'], ['records', 'Billing records'], ['collections', 'Collections'],
+    ['marketing', 'Admissions report'], ['absent', 'Missed classes']],
+  teacher: [['myclass', 'Today\'s class'], ['history', 'My class history'], ['students', 'Students'], ['absent', 'Missed classes'], ['marks', 'Module marks'],
+    ['tests', 'Major test'], ['leaders', 'Leaderboard'], ['mycourses', 'My courses'], ['billing', 'New bill']],
+  onlinetrainer: [['obatches', 'My batches'], ['oclasses', 'Class history'], ['students', 'My students'], ['absent', 'Missed classes'], ['marks', 'Module marks'],
+    ['leaders', 'Leaderboard'], ['mycourses', 'My courses']],
   billing: [['billing', 'New bill'], ['bills', 'Recent bills']],
-  parent: [['me', 'Progress'], ['materials', 'Study Materials'], ['myfees', 'Fees & Bills'], ['compete', 'Competition'], ['announce', 'Announcements']],
-  student: [['me', 'My Progress'], ['materials', 'Study Materials'], ['compete', 'Competition'], ['announce', 'Announcements']],
-  parentOnline: [['myonline', 'Online class'], ['me', 'Progress'], ['materials', 'Study Materials'], ['myfees', 'Fees & Bills'], ['compete', 'Competition'], ['announce', 'Announcements']],
-  studentOnline: [['myonline', 'My online class'], ['me', 'My Progress'], ['materials', 'Study Materials'], ['compete', 'Competition'], ['announce', 'Announcements']],
+  parent: [['me', 'Progress'], ['materials', 'Study materials'], ['myfees', 'Fees & bills'], ['compete', 'Leaderboard'], ['announce', 'Announcements']],
+  student: [['me', 'My progress'], ['materials', 'Study materials'], ['compete', 'Leaderboard'], ['announce', 'Announcements']],
+  parentOnline: [['myonline', 'Online class'], ['me', 'Progress'], ['materials', 'Study materials'], ['myfees', 'Fees & bills'], ['compete', 'Leaderboard'], ['announce', 'Announcements']],
+  studentOnline: [['myonline', 'My online class'], ['me', 'My progress'], ['materials', 'Study materials'], ['compete', 'Leaderboard'], ['announce', 'Announcements']],
 };
-const ICON = { dash: '📊', students: '👩‍🎓', fees: '💳', billing: '🧾', records: '📒', reminders: '🔔', collections: '💰', marketing: '📈', absent: '🚫', leaders: '🏆',
-  announce: '📢', marks: '📝', online: '🎥', classes: '🏫', trainers: '👩‍🏫', courses: '📚', products: '🧰', tests: '🎓', reports: '📑', users: '🔑', settings: '⚙️',
-  myclass: '✅', myonline: '🎥', history: '🗓', mycourses: '📚', bills: '🧾', me: '⭐', materials: '📘', myfees: '💳', compete: '🏆', obatches: '🎥', oclasses: '🗓' };
-function navFor() { const r = S.user.role; return (S.boot.myMode === 'Online' && NAV[r + 'Online']) || NAV[r] || []; }
-function shell() {
-  const u = S.user, nav = navFor(), lg = S.boot.settings.AppLogo;
-  $('#app').innerHTML = `<div class="hdr"><div class="top"><button class="btn sec sm menubtn" onclick="openMenu()">☰ Menu</button>
-    <div class="brand" style="display:flex;align-items:center;gap:8px">${lg ? `<img class="logo" src="${esc(lg)}" alt="">` : ''}<div>${esc(S.boot.settings.InstituteName)}<div class="curview" id="curview"></div></div></div>
-    <div class="who">${esc(u.name)}<br><span>${esc(ROLE[u.role] || u.role)}${['teacher', 'onlinetrainer', 'manager', 'frontdesk', 'billing'].includes(u.role) ? ' · ' + esc(u.username) : ''}</span></div>
-    <button class="btn sec sm" onclick="logout()">Log out</button></div>
-    <div class="nav">${nav.map(n => `<button data-v="${n[0]}" onclick="go('${n[0]}')">${ICON[n[0]] || ''} ${n[1]}</button>`).join('')}</div></div>
-    <div id="main"></div>`;
-  go(nav[0][0]);
+const SUPER_NAV = [['perms', 'Permissions'], ['auditlog', 'Change log'], ['backup', 'Daily backup']];
+/* Menu groups: each opens like a drop-down. Only the items a login can use are shown. */
+const GROUPS = [
+  { t: 'Home', i: 'home', c: '#1d4ed8', b: '#e8eefc', items: ['dash'] },
+  { t: 'My classes', i: 'video', c: '#047857', b: '#e6f6ee', items: ['myclass', 'history', 'obatches', 'oclasses'] },
+  { t: 'My learning', i: 'book', c: '#1d4ed8', b: '#e8eefc', items: ['myonline', 'me', 'materials', 'compete'] },
+  { t: 'Students', i: 'users', c: '#1d4ed8', b: '#e8eefc', items: ['students', 'absent', 'marks', 'tests', 'leaders'] },
+  { t: 'Fees & billing', i: 'card', c: '#b45309', b: '#fff1e0', items: ['fees', 'reminders', 'billing', 'bills', 'records', 'myfees'] },
+  { t: 'Classes', i: 'video', c: '#047857', b: '#e6f6ee', items: ['online', 'classes', 'mycourses'] },
+  { t: 'Reports', i: 'chart', c: '#6d28d9', b: '#f1ecfd', items: ['collections', 'marketing', 'reports'] },
+  { t: 'Announcements', i: 'bell', c: '#0369a1', b: '#e0f2fe', items: ['announce'] },
+  { t: 'Setup', i: 'gear', c: '#374151', b: '#f3f4f6', items: ['courses', 'trainers', 'products', 'users', 'settings'] },
+  { t: 'Super admin', i: 'shield', c: '#b91c1c', b: '#fde8e8', items: ['perms', 'auditlog', 'backup'] },
+];
+const SVG = {
+  home: '<path d="M3 11l9-7 9 7v9a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1z"/>',
+  users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5M16 4.5a3.5 3.5 0 010 7M18.5 14.8c1.6.9 2.6 2.6 3 5.2"/>',
+  card: '<rect x="2.5" y="5.5" width="19" height="13" rx="2"/><path d="M2.5 10h19M6.5 15h4"/>',
+  video: '<rect x="2.5" y="6" width="13" height="12" rx="2"/><path d="M15.5 10.5l6-3.5v10l-6-3.5"/>',
+  book: '<path d="M4 5a2 2 0 012-2h13v16H6a2 2 0 00-2 2zM4 5v16M8 7h7"/>',
+  chart: '<path d="M4 19V5M4 19h16M8 15v-4M12 15V8M16 15v-6"/>',
+  bell: '<path d="M6 16V11a6 6 0 1112 0v5l2 2H4zM10 20a2 2 0 004 0"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/>',
+  shield: '<path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6l8-3z"/><path d="M9 12l2 2 4-4"/>',
+  chev: '<path d="M6 9l6 6 6-6"/>', back: '<path d="M15 18l-6-6 6-6"/>', menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+  logout: '<path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>'
+};
+const svg = (k, sz, col) => `<svg width="${sz || 20}" height="${sz || 20}" viewBox="0 0 24 24" fill="none" stroke="${col || 'currentColor'}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SVG[k] || ''}</svg>`;
+const ICON = {};
+function navFor() {
+  const r = S.user.role, base = (S.boot.myMode === 'Online' && NAV[r + 'Online']) || NAV[r] || [];
+  return S.user.superadmin ? base.concat(SUPER_NAV) : base;
 }
-async function go(v) {
+function groupsFor() {
+  const nav = navFor(), lab = {}; nav.forEach(n => { lab[n[0]] = n[1]; });
+  const used = {}, out = [];
+  GROUPS.forEach(g => { const items = g.items.filter(k => lab[k] && !used[k]); items.forEach(k => { used[k] = 1; }); if (items.length) out.push(Object.assign({}, g, { items: items.map(k => [k, lab[k]]) })); });
+  const rest = nav.filter(n => !used[n[0]]); if (rest.length) out.push({ t: 'More', i: 'gear', c: '#374151', b: '#f3f4f6', items: rest });
+  return out;
+}
+function brandHTML() {
+  const st = S.boot.settings, lg = st.AppLogo, pl = st.PartnerLogo;
+  return `<div class="brand2">${lg ? `<img src="${esc(lg)}" alt="">` : ''}<div style="flex:1;min-width:0"><div class="bn">${esc(st.InstituteName)}</div>${st.PartnerName ? `<div class="bp">in collaboration with ${esc(st.PartnerName)}</div>` : ''}</div>${pl ? `<img src="${esc(pl)}" alt="">` : ''}</div>`;
+}
+function navHTML() {
+  const gs = groupsFor(), flat = gs.reduce((n, g) => n + g.items.length, 0) <= 6;
+  return `<nav class="navg" aria-label="Main menu">${gs.map(g => {
+    const icon = `<span class="gi" style="background:${g.b}">${svg(g.i, 18, g.c)}</span>`;
+    const active = g.items.some(it => it[0] === S.view);
+    if (g.items.length === 1) return `<button class="gh ${active ? 'on' : ''}" data-v="${g.items[0][0]}" onclick="go('${g.items[0][0]}')">${icon}${esc(g.items[0][1])}</button>`;
+    return `<details ${active || flat ? 'open' : ''}><summary class="gh">${icon}${esc(g.t)}<span class="chev">${svg('chev', 16)}</span></summary>
+      <div class="items">${g.items.map(it => `<button data-v="${it[0]}" class="${it[0] === S.view ? 'on' : ''}" onclick="go('${it[0]}')">${esc(it[1])}</button>`).join('')}</div></details>`;
+  }).join('')}</nav>`;
+}
+function labelOf(v) { const n = navFor().find(x => x[0] === v); return n ? n[1] : ''; }
+function groupOf(v) { const g = groupsFor().find(x => x.items.some(it => it[0] === v)); return g && g.items.length > 1 ? g.t : ''; }
+function shell() {
+  const u = S.user, nav = navFor(), st = S.boot.settings;
+  $('#app').innerHTML = `<div class="app"><aside class="side">${brandHTML()}<div id="sidenav">${navHTML()}</div>
+    <div style="margin-top:auto;padding:12px 16px;border-top:1px solid var(--line);font-size:13px"><b>${esc(u.name)}</b><div class="muted small">${esc(u.superadmin ? 'Super admin' : (ROLE[u.role] || u.role))}${['teacher', 'onlinetrainer', 'manager', 'frontdesk', 'billing'].includes(u.role) ? ' · ' + esc(u.username) : ''}</div></div></aside>
+   <div class="mainwrap"><header class="hdr topbar">
+     <button class="iconbtn" id="backbtn" onclick="goBack()" aria-label="Back" disabled>${svg('back')}</button>
+     ${st.AppLogo ? `<img class="mlogo" src="${esc(st.AppLogo)}" alt="">` : ''}
+     <div class="ttl"><div class="crumb" id="crumb"></div><div class="pt" id="ptitle"></div></div>
+     <div class="whoami">${esc(u.name)}<br><span>${esc(u.superadmin ? 'Super admin' : (ROLE[u.role] || u.role))}</span></div>
+     <button class="btn sec sm logoutbtn" onclick="logout()">${svg('logout', 16)} Log out</button>
+     <button class="iconbtn menubtn" onclick="openMenu()" aria-label="Open menu">${svg('menu')}</button>
+   </header><div id="main"></div></div></div>`;
+  S.hist = [];
+  try { history.replaceState({ v: nav[0][0] }, ''); } catch (e) {}
+  go(nav[0][0], { noPush: true });
+}
+async function go(v, o) {
+  o = o || {};
   if (S.cache.sess && S.cache.sess.session.pending > 0 && S.cache.sess.canEdit && S.view === 'session' &&
       !await ask('Progress is not completed for ' + S.cache.sess.session.pending + ' student(s) in this class.\nLeave this page anyway? (You must come back and finish it.)', { yes: 'Leave', no: 'Stay' })) return;
+  if (!o.back && !o.noPush && S.view && S.view !== v) { S.hist = S.hist || []; S.hist.push(S.view); if (S.hist.length > 40) S.hist.shift(); try { history.pushState({ v }, ''); } catch (e) {} }
   S.view = v; window.onbeforeunload = null; $('#menu').classList.add('hidden');
-  $$('.nav button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
-  const nv = navFor().find(n => n[0] === v); if ($('#curview')) $('#curview').textContent = nv ? (ICON[v] || '') + ' ' + nv[1] : '';
+  $$('.navg [data-v]').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+  if ($('#ptitle')) { $('#ptitle').textContent = labelOf(v) || ''; $('#crumb').textContent = groupOf(v) ? groupOf(v) + ' ›' : esc(S.boot.settings.InstituteName); }
+  if ($('#backbtn')) $('#backbtn').disabled = !(S.hist && S.hist.length);
+  if ($('#sidenav') && !$('.navg [data-v="' + v + '"]')) $('#sidenav').innerHTML = navHTML();
   window.scrollTo(0, 0);
   $('#main').innerHTML = '<p class="muted">Loading…</p>';
   (VIEWS[v] || (() => { }))();
 }
+/* Back: closes an open window first, then goes to the previous page. The phone's own back button does the same. */
+function goBack() {
+  if (!$('#dlg').classList.contains('hidden')) return;
+  if (!$('#modal').classList.contains('hidden')) { closeModal(); return; }
+  if (!$('#menu').classList.contains('hidden')) { $('#menu').classList.add('hidden'); return; }
+  if (S.hist && S.hist.length) go(S.hist.pop(), { back: true });
+}
+window.addEventListener('popstate', () => {
+  if (!S.user) return;
+  const hadOverlay = !$('#modal').classList.contains('hidden') || !$('#menu').classList.contains('hidden');
+  goBack();
+  if (hadOverlay || (S.hist && S.hist.length)) { try { history.pushState({ v: S.view }, ''); } catch (e) {} }
+});
 const main = html => { $('#main').innerHTML = html; };
 function openMenu() {
-  $('#tiles').innerHTML = navFor().map(n => `<button class="${S.view === n[0] ? 'on' : ''}" onclick="go('${n[0]}')"><i>${ICON[n[0]] || '•'}</i>${esc(n[1])}</button>`).join('') +
-    `<button onclick="logout()"><i>🚪</i>Log out</button>`;
+  $('#menusheet').innerHTML = `<div class="flexsp" style="padding:8px 8px 0 0">${brandHTML()}<button class="iconbtn" style="border:0" onclick="$('#menu').classList.add('hidden')" aria-label="Close menu">${svg('close')}</button></div>
+    <div style="flex:1;overflow:auto">${navHTML()}</div>
+    <div style="padding:12px 16px;border-top:1px solid var(--line);display:flex;align-items:center;gap:10px"><div style="flex:1"><b>${esc(S.user.name)}</b><div class="muted small">${esc(S.user.superadmin ? 'Super admin' : (ROLE[S.user.role] || S.user.role))}</div></div>
+    <button class="btn sec sm" onclick="logout()">${svg('logout', 16)} Log out</button></div>`;
   $('#menu').classList.remove('hidden');
 }
 
@@ -986,7 +1118,7 @@ async function vUsers() {
   const users = await call('listUsers'); S.cache.users = users;
   main(`<div class="flexsp"><h2>Logins</h2><div class="row"><button class="btn" onclick="staffForm('manager')">+ Manager</button><button class="btn" onclick="staffForm('frontdesk')">+ Front desk</button>
     <button class="btn" onclick="staffForm('teacher')">+ Trainer</button><button class="btn" onclick="staffForm('onlinetrainer')">+ Online tutor</button><button class="btn" onclick="staffForm('billing')">+ Billing counter</button><button class="btn sec" onclick="userForm()">+ Other login</button></div></div>
-  <div class="card"><div class="row"><label>Show<select id="ur" onchange="drawUsers()">${opts([['', 'All'], ['admin', 'Admins'], ['manager', 'Managers'], ['frontdesk', 'Front desk'], ['teacher', 'Trainers'], ['onlinetrainer', 'Online tutors'], ['billing', 'Billing counter'], ['parent', 'Parents'], ['student', 'Students']], S.cache.ur || '')}</select></label>
+  <div class="card"><div class="row"><label>Show<select id="ur" onchange="drawUsers()">${opts([['', 'All'], ['superadmin', 'Super admins'], ['admin', 'Admins'], ['manager', 'Managers'], ['frontdesk', 'Front desk'], ['teacher', 'Trainers'], ['onlinetrainer', 'Online tutors'], ['billing', 'Billing counter'], ['parent', 'Parents'], ['student', 'Students']], S.cache.ur || '')}</select></label>
   <label>Search<input id="uq" oninput="drawUsers()"></label><button class="btn sec" onclick="usersXlsx()">⬇ Excel</button></div></div><div class="card" id="ulst"></div>`);
   drawUsers();
 }
@@ -1003,7 +1135,7 @@ function userForm(un) {
   const u = S.cache.users.find(x => x.Username === un) || { Role: 'admin', Active: 'Yes', PIN: String(Math.floor(100000 + Math.random() * 900000)) };
   showModal(`<h3>${un ? 'Edit login' : 'New login'}</h3>
   <div class="row"><label>Username<input id="u_Username" value="${esc(u.Username)}" ${un ? 'readonly' : ''}></label><label>PIN (4–8 digits)<input id="u_PIN" value="${esc(u.PIN)}"></label></div>
-  <div class="row"><label>Role<select id="u_Role" onchange="$('#u_stu').classList.toggle('hidden',!['parent','student'].includes(this.value))">${opts([['admin', 'Admin'], ['manager', 'Manager'], ['frontdesk', 'Front desk'], ['teacher', 'Trainer'], ['onlinetrainer', 'Online tutor'], ['billing', 'Billing counter'], ['parent', 'Parent'], ['student', 'Student']], u.Role)}</select></label>
+  <div class="row"><label>Role<select id="u_Role" onchange="$('#u_stu').classList.toggle('hidden',!['parent','student'].includes(this.value))">${opts((S.user.superadmin ? [['superadmin', 'Super admin']] : []).concat([['admin', 'Admin'], ['manager', 'Manager'], ['frontdesk', 'Front desk'], ['teacher', 'Trainer'], ['onlinetrainer', 'Online tutor'], ['billing', 'Billing counter'], ['parent', 'Parent'], ['student', 'Student']]), u.Role)}</select></label>
    <label>Full name<input id="u_Name" value="${esc(u.Name)}"></label><label>Phone<input id="u_Phone" value="${esc(u.Phone)}"></label><label>Active<select id="u_Active">${opts(['Yes', 'No'], u.Active)}</select></label></div>
   <div id="u_stu" class="row ${['parent', 'student'].includes(u.Role) ? '' : 'hidden'}"><label>Linked student<select id="u_StudentID">${opts(S.boot.students.map(s => [s.StudentID, s.StudentID + ' · ' + s.Name]), u.StudentID, 'Choose…')}</select></label></div>
   <p><button class="btn" onclick="saveUser()">Save</button></p>`);
@@ -1014,12 +1146,79 @@ async function saveUser() {
 }
 async function delUser(un) { if (!await ask('Delete login "' + un + '"?', { yes: 'Delete' })) return; await call('deleteUser', { Username: un }); toast('Deleted'); vUsers(); }
 
+
+/* ============ SUPER ADMIN ============ */
+const PERM_LIST = [['deleteStudent', 'Delete a student (and all their records)'], ['deletePayment', 'Delete a payment'], ['removeLateFee', 'Remove a late fee'],
+  ['deleteSetup', 'Delete logins, courses, levels and day plans']];
+const PERM_ROLES = [['admin', 'Admin'], ['manager', 'Manager'], ['frontdesk', 'Front desk'], ['teacher', 'Trainer'], ['onlinetrainer', 'Online tutor']];
+function vPerms() {
+  const p = S.boot.settings.Permissions || {};
+  main(`<h2>Permissions</h2><div class="card"><p class="muted" style="margin-top:0">Tick who may do each action. You, the super admin, can always add, edit and delete everything. Every change is written in the change log.</p>
+   <div class="scroll"><table class="tbl"><tr class="hrow"><th>Action</th>${PERM_ROLES.map(r => `<th style="text-align:center">${r[1]}</th>`).join('')}</tr>
+   ${PERM_LIST.map(a => `<tr><td data-l="Action"><b>${esc(a[1])}</b></td>${PERM_ROLES.map(r => `<td data-l="${r[1]}" style="text-align:center"><input type="checkbox" class="pm" data-k="${a[0]}" data-r="${r[0]}" ${(p[a[0]] || []).includes(r[0]) ? 'checked' : ''} aria-label="${esc(r[1] + ': ' + a[1])}" style="width:22px;height:22px"></td>`).join('')}</tr>`).join('')}</table></div>
+   <p><button class="btn" onclick="savePerms()">Save permissions</button></p></div>`);
+}
+async function savePerms() {
+  const out = {}; PERM_LIST.forEach(a => { out[a[0]] = $$('.pm').filter(x => x.dataset.k === a[0] && x.checked).map(x => x.dataset.r); });
+  await call('savePermissions', out); await reboot(); toast('Permissions saved'); vPerms();
+}
+async function vAudit() {
+  const f = S.cache.audf || { From: addDaysISO(-7), To: S.boot.today, User: '', DeletesOnly: false };
+  const rows = await call('auditLog', f); S.cache.audit = rows;
+  const users = [...new Set(rows.map(r => r.Username))].sort();
+  main(`<h2>Change log</h2><div class="card"><div class="row">
+    <label>From<input type="date" id="af" value="${esc(f.From)}"></label><label>To<input type="date" id="at" value="${esc(f.To)}"></label>
+    <label>Person<select id="au">${opts([['', 'Everyone']].concat(users.map(u => [u, u])), f.User)}</select></label>
+    <label style="justify-content:flex-end"><span><input type="checkbox" id="ad" ${f.DeletesOnly ? 'checked' : ''}> Deletes only</span></label>
+    <button class="btn" onclick="S.cache.audf={From:val('af'),To:val('at'),User:val('au'),DeletesOnly:$('#ad').checked};vAudit()">Show</button>
+    <button class="btn sec" onclick="auditXlsx()">Download Excel</button></div></div>
+   <div class="card">${tbl(rows, [[r => esc(String(r.At).replace('T', ' ').slice(0, 16)), 'When'], [r => `<b>${esc(r.Name)}</b><div class="small muted">${esc(r.Username)} · ${esc(ROLE[r.Role] || r.Role)}</div>`, 'Who'],
+     [r => `<span class="chip ${/^(delete|remove|restore)/i.test(r.Action) ? 'bad' : 'pri'}">${esc(actionName(r.Action))}</span>`, 'What'], ['Target', 'Record'], [r => `<span class="small">${esc(r.Details)}</span>`, 'Details']], 'No changes in this period.')}</div>`);
+}
+const actionName = a => String(a).replace(/([A-Z])/g, ' $1').replace(/^./, c => c.toUpperCase());
+function auditXlsx() { excel('Change log ' + today(), [{ name: 'Change log', rows: [['When', 'Name', 'Username', 'Role', 'Action', 'Record', 'Details']].concat((S.cache.audit || []).map(r => [r.At, r.Name, r.Username, r.Role, actionName(r.Action), r.Target, r.Details])) }]); }
+function addDaysISO(n) { const d = new Date(S.boot.today + 'T00:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); }
+function vBackup() {
+  main(`<h2>Daily backup</h2>
+   <div class="card"><h3 style="margin-top:0">Automatic backup every night</h3>
+    <p class="muted">A full copy of all data (students, fees, payments, attendance, trainers, admissions, settings and logins) is saved every night at 2:00 am to your private GitHub backup folder, if you have set it up (guide: Daily backup). The last 60 days are kept.</p></div>
+   <div class="card"><h3 style="margin-top:0">Download a backup now</h3><p class="muted">One file with everything. Keep it safe: it contains PINs and fee records.</p>
+    <p><button class="btn" onclick="dlBackup()">Download backup file (.json)</button> <button class="btn sec" onclick="dlBackupXlsx()">Download as Excel</button></p></div>
+   <div class="card" style="border:1px solid #fecaca"><h3 style="margin-top:0;color:var(--bad)">Restore from a backup file</h3>
+    <p class="muted">Replaces ALL current data with the data in the file. A copy of today's data is downloaded first, automatically. Use this to move to a new setup or after a problem.</p>
+    <p><label class="btn bad">Choose backup file<input type="file" accept=".json,application/json" hidden onchange="restoreBackup(this)"></label></p></div>`);
+}
+async function dlBackup() {
+  const d = await call('exportAll');
+  const blob = new Blob([JSON.stringify(d)], { type: 'application/json' }), a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = 'student-tracker-backup-' + String(d.exportedAt).slice(0, 10) + '.json'; document.body.appendChild(a); a.click(); a.remove();
+  toast('Backup downloaded'); return d;
+}
+async function dlBackupXlsx() {
+  const d = await call('exportAll');
+  if (!window.XLSX) return toast('Excel is not available here. Use the .json download.', true);
+  const wb = XLSX.utils.book_new();
+  Object.keys(d.tables).forEach(t => { const rows = d.tables[t]; XLSX.utils.book_append_sheet(wb, rows.length ? XLSX.utils.json_to_sheet(rows) : XLSX.utils.aoa_to_sheet([['(empty)']]), t.slice(0, 31)); });
+  XLSX.writeFile(wb, 'student-tracker-backup-' + String(d.exportedAt).slice(0, 10) + '.xlsx');
+}
+async function restoreBackup(inp) {
+  const f = inp.files[0]; inp.value = ''; if (!f) return;
+  let data; try { data = JSON.parse(await f.text()); } catch (e) { return toast('This file is not a backup file', true); }
+  if (data.app !== 'student-progress-tracker') return toast('This file is not a Student Tracker backup', true);
+  const n = Object.keys(data.tables || {}).reduce((t, k) => t + (data.tables[k] || []).length, 0);
+  const typed = await ask(`Restore the backup from ${data.exportedAt} (${n} records)?\n\nALL current data will be replaced. A copy of today's data downloads first.\n\nType RESTORE to continue:`, { input: '', yes: 'Restore' });
+  if (typed !== 'RESTORE') return toast('Nothing was changed');
+  await dlBackup();
+  const r = await call('restoreAll', { backup: data, confirm: 'RESTORE' });
+  toast(r.message); await boot();
+}
+
 /* ============ SETTINGS (admin) ============ */
 async function vSettings() {
   const s = await call('getSettings');
   const f = (k, label, help) => `<label>${label}<input id="s_${k}" value="${esc(s[k])}">${help ? `<span class="small muted">${help}</span>` : ''}</label>`;
   main(`<h2>Settings</h2><div class="card">
-  <div class="row">${f('InstituteName', 'Institute name')}</div>
+  <div class="row">${f('InstituteName', 'Institute name')}${f('PartnerName', 'Collaborating company (optional)', 'Shown beside your name in the app and on receipts')}</div>
   <div class="row">${f('Batches', 'Batches (comma separated)', 'e.g. Saturday Morning,Saturday Evening,Sunday Morning,Sunday Evening')}</div>
   <h3>Defaults for new levels</h3>
   <div class="row">${f('DefaultMonths', 'Months per level')}${f('DefaultProjects', 'Projects per level')}${f('DefaultPPTs', 'PPTs per level')}${f('MonthlyTarget', 'Projects and PPTs per month')}</div>
@@ -1031,10 +1230,13 @@ async function vSettings() {
   <h3>Admissions & fees</h3>
   <div class="row">${f('Sources', 'How students join (comma separated)', 'e.g. Board,Walk-in,Google Ads,Meta Ads,Referral,Call,DM,Other branch')}</div>
   <div class="row">${f('PaymentModes', 'Payment modes (comma separated)')}${f('CountryCode', 'WhatsApp country code', '91 for India')}</div>
+  <h3>Automatic fee reminders (WhatsApp API)</h3>
+  <div class="row">${f('ReminderDaysBefore', 'Send on these days before the due date', 'e.g. 3,1,0  (0 = on the due date)')}${f('ReminderRepeatDays', 'After the due date, repeat every (days)', 'e.g. 2')}</div>
+  <p class="small muted">${S.boot.settings.WhatsAppAPI ? (S.boot.settings.AutoReminders ? '✅ Automatic reminders are ON. They go out every morning at about 9:30 am' + (S.boot.settings.RazorpayAPI ? ', each with its own Razorpay payment link' : (S.boot.settings.PaymentLink ? ', with your payment link' : '')) + ', until the fee is paid.' : 'WhatsApp API is connected, but automatic reminders are OFF. Add the Supabase secret AUTO_REMINDERS = yes to turn them on.') : 'Automatic sending needs the WhatsApp Cloud API (guide Part 5). Until then, use the 💬 buttons to send reminders yourself.'}</p>
   <div class="row">${f('PaymentLink', 'Online payment link (optional)', 'Your Razorpay Payment Page or UPI link — added to fee reminders')}</div>
   <p class="small muted">${S.boot.settings.RazorpayAPI ? '✅ Razorpay is connected: use “💳 Pay link” to send an exact-amount link to each parent. Paid links are recorded automatically.' : 'With the Razorpay keys added in Supabase (see guide), every student gets their own exact-amount link and payments are recorded automatically.'}</p>
   <h3>WhatsApp message templates</h3><p class="small muted">Words in {curly brackets} are filled in automatically: {parent} {student} {amount} {label} {due} {pending} {date} {receipt} {item} {weeks} {institute} {paylink}</p>
-  ${[['MsgFeeReminder', 'Fee reminder'], ['MsgReceipt', 'Payment receipt'], ['MsgPurchase', 'Kit / component payment'], ['MsgAbsent', 'Absence']].map(x => `<div class="row"><label>${x[1]}<textarea id="s_${x[0]}">${esc(s[x[0]])}</textarea></label></div>`).join('')}
+  ${[['MsgFeeReminder', 'Fee reminder (before / on the due date)'], ['MsgFeeOverdue', 'Fee reminder (after the due date)'], ['MsgReceipt', 'Payment receipt'], ['MsgPurchase', 'Kit / component payment'], ['MsgAbsent', 'Absence']].map(x => `<div class="row"><label>${x[1]}<textarea id="s_${x[0]}">${esc(s[x[0]])}</textarea></label></div>`).join('')}
   <p><button class="btn" onclick="saveSettings()">Save settings</button></p></div>
   <div class="card"><h3 style="margin-top:0">Online classes</h3><div class="row">${f('TestQuestions', 'Questions in each daily test')}${f('TestPassMark', 'Correct answers needed to unlock the next day')}
    ${f('RecordingDays', 'Delete class recordings after (days)')}${f('BatchCapacity', 'Students per online batch')}</div><p><button class="btn" onclick="saveSettings()">Save settings</button></p></div>
@@ -1043,7 +1245,11 @@ async function vSettings() {
     <div style="flex:1;min-width:240px"><b>App logo</b> <span class="small muted">(header and login page)</span><div style="margin:8px 0">${s.AppLogo ? `<img src="${esc(s.AppLogo)}" style="max-height:70px">` : '<span class="muted small">None yet</span>'}</div>
      <div class="pick"><label class="btn sec sm">Choose image<input type="file" accept="image/*" hidden onchange="upLogo('app',this)"></label>${s.AppLogo ? `<button class="btn sec sm" onclick="clearLogo('app')">Remove</button>` : ''}</div></div>
     <div style="flex:1;min-width:240px"><b>Receipt & bill logo</b> <span class="small muted">(receipts, bills, downloads)</span><div style="margin:8px 0">${s.ReceiptLogo ? `<img src="${esc(s.ReceiptLogo)}" style="max-height:70px">` : '<span class="muted small">None yet (the app logo is used)</span>'}</div>
-     <div class="pick"><label class="btn sec sm">Choose image<input type="file" accept="image/*" hidden onchange="upLogo('receipt',this)"></label>${s.ReceiptLogo ? `<button class="btn sec sm" onclick="clearLogo('receipt')">Remove</button>` : ''}</div></div></div></div>
+     <div class="pick"><label class="btn sec sm">Choose image<input type="file" accept="image/*" hidden onchange="upLogo('receipt',this)"></label>${s.ReceiptLogo ? `<button class="btn sec sm" onclick="clearLogo('receipt')">Remove</button>` : ''}</div></div>
+    <div style="flex:1;min-width:240px"><b>Collaborating company logo</b> <span class="small muted">(header, login page, receipts)</span><div style="margin:8px 0">${s.PartnerLogo ? `<img src="${esc(s.PartnerLogo)}" style="max-height:70px">` : '<span class="muted small">None yet</span>'}</div>
+     <div class="pick"><label class="btn sec sm">Choose image<input type="file" accept="image/*" hidden onchange="upLogo('partner',this)"></label>${s.PartnerLogo ? `<button class="btn sec sm" onclick="clearLogo('partner')">Remove</button>` : ''}</div></div>
+    <div style="flex:1;min-width:240px"><b>Seal</b> <span class="small muted">(printed on every receipt and bill)</span><div style="margin:8px 0">${s.SealImage ? `<img src="${esc(s.SealImage)}" style="max-height:90px">` : '<span class="muted small">None yet · a PNG with a transparent background looks best</span>'}</div>
+     <div class="pick"><label class="btn sec sm">Choose image<input type="file" accept="image/*" hidden onchange="upLogo('seal',this)"></label>${s.SealImage ? `<button class="btn sec sm" onclick="clearLogo('seal')">Remove</button>` : ''}</div></div></div></div>
   <div class="card"><h3 style="margin-top:0">Photo frame template</h3>
    <p class="small">Upload your institute frame as a <b>PNG with a transparent middle</b> (for example 1080 × 1080 with your logo, name and border). Every photo a trainer takes — student photos and project/PPT submissions — is placed inside this frame automatically. Trainers cannot skip it.</p>
    <div class="row" style="align-items:center"><div id="tplprev" class="muted small">${s.PhotoTemplateId ? 'Loading…' : 'No template uploaded yet.'}</div></div>
@@ -1377,11 +1583,11 @@ function receiptFor(payId) {
 function receiptModal(p) {
   const msg = fillMsg(S.boot.settings.Msg.Receipt, { parent: p.ParentName || 'Parent', student: p.StudentName, amount: Number(p.Amount).toLocaleString('en-IN'), date: nice(p.Date),
     receipt: p.ReceiptNo, pending: Number(p.PendingAfter || 0).toLocaleString('en-IN'), institute: S.boot.settings.InstituteName });
-  showModal(`<div class="rcpt"><div class="flexsp">${rlogo()}<b style="font-size:17px;flex:1">${esc(S.boot.settings.InstituteName)}</b><span class="muted">Receipt</span></div><hr>
+  showModal(`<div class="rcpt">${docHead('Payment receipt')}
    <div class="kv" style="grid-template-columns:1fr 1fr"><div><span>Receipt no</span><b>${esc(p.ReceiptNo)}</b></div><div><span>Date</span>${nice(p.Date)}</div>
    <div><span>Student</span>${esc(p.StudentName)} (${esc(p.StudentID)})</div><div><span>For</span>${esc(p.For)}</div>
    <div><span>Amount received</span><b style="font-size:20px">${rs(p.Amount)}</b></div><div><span>Mode</span>${esc(p.Mode)}${p.Reference ? ' · ' + esc(p.Reference) : ''}</div>
-   <div><span>Received by</span>${esc(p.ReceivedByName || '')}</div><div><span>Balance pending</span>${rs(p.PendingAfter)}</div></div></div>
+   <div><span>Received by</span>${esc(p.ReceivedByName || '')}</div><div><span>Balance pending</span>${rs(p.PendingAfter)}</div></div>${sealHTML()}</div>
   <p class="noprint">${isSales() ? waBoth(p.StudentID, p.Phone1, p.Phone2, msg, 'Receipt') : ''} <button class="btn sec sm" onclick='downloadDoc(${JSON.stringify('Receipt ' + p.ReceiptNo)}, "Payment receipt", ${JSON.stringify([['Receipt no', p.ReceiptNo], ['Date', nice(p.Date)], ['Student', p.StudentName + ' (' + p.StudentID + ')'], ['For', p.For], ['Amount received', rs(p.Amount)], ['Mode', p.Mode + (p.Reference ? ' · ' + p.Reference : '')], ['Received by', p.ReceivedByName || ''], ['Balance pending', rs(p.PendingAfter)]]).replace(/'/g, '&#39;')})'>⬇ Download</button> <button class="btn sec sm" onclick="window.print()">🖨 Print / PDF</button>
    ${isSales() ? `<button class="btn sec sm" onclick="feeModal('${esc(p.StudentID)}')">Back to student</button>` : ''}</p>`);
 }
@@ -1609,22 +1815,37 @@ const photoDl = u => S.user.role === 'parent' || S.user.role === 'student' ? (/d
   ? `<a class="btn sec sm" style="margin-top:4px" href="https://drive.google.com/uc?export=download&id=${driveId(u)}" target="_blank">⬇ Download photo</a>`
   : `<a class="btn sec sm" style="margin-top:4px" href="${esc(u)}?download=" download>⬇ Download photo</a>`) : '';
 const rlogo = () => S.boot.settings.ReceiptLogo || S.boot.settings.AppLogo ? `<img src="${esc(S.boot.settings.ReceiptLogo || S.boot.settings.AppLogo)}" alt="" style="height:44px;max-width:120px;object-fit:contain">` : '';
+/* Receipt / bill heading with both logos and names, and the seal at the bottom */
+function docHead(kind) {
+  const st = S.boot.settings, lg = st.ReceiptLogo || st.AppLogo, pl = st.PartnerLogo;
+  return `<div style="display:flex;align-items:center;gap:10px;border-bottom:2px solid #111827;padding-bottom:10px;margin-bottom:10px">${lg ? `<img src="${esc(lg)}" alt="" style="height:48px;max-width:110px;object-fit:contain">` : ''}
+   <div style="flex:1;text-align:center"><b style="font-size:17px">${esc(st.InstituteName)}</b>${st.PartnerName ? `<div class="small muted">in collaboration with ${esc(st.PartnerName)}</div>` : ''}<div class="small muted">${esc(kind)}</div></div>${pl ? `<img src="${esc(pl)}" alt="" style="height:48px;max-width:110px;object-fit:contain">` : ''}</div>`;
+}
+const sealHTML = () => S.boot.settings.SealImage ? `<div style="text-align:right;margin-top:10px"><img src="${esc(S.boot.settings.SealImage)}" alt="Seal" style="height:96px;max-width:160px;object-fit:contain;transform:rotate(-6deg)"><div class="small muted">Authorised seal</div></div>` : '';
 async function downloadDoc(fname, title, rows, table) {
-  const W = 900, lh = 40, tr = table ? table.length : 0, H = 190 + rows.length * lh + (tr ? 30 + tr * lh : 0) + 80;
+  const st = S.boot.settings, W = 900, lh = 40, tr = table ? table.length : 0, sealH = st.SealImage ? 150 : 0;
+  const H = 200 + rows.length * lh + (tr ? 30 + tr * lh : 0) + 80 + sealH;
   const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d');
-  g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); g.fillStyle = '#18213a'; g.fillRect(0, 0, W, 110);
-  let x0 = 36; const lsrc = S.boot.settings.ReceiptLogo || S.boot.settings.AppLogo;
-  if (lsrc) { try { const im = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = lsrc; });
-    const h = 76, w = Math.min(160, im.width * h / im.height); g.fillStyle = '#fff'; g.fillRect(28, 17, w + 16, h + 2); g.drawImage(im, 36, 18, w, h); x0 = 36 + w + 24; } catch (e) {} }
-  g.fillStyle = '#fff'; g.font = 'bold 34px sans-serif'; g.fillText(S.boot.settings.InstituteName, x0, 58); g.font = '22px sans-serif'; g.fillText(title, x0, 92);
-  let y = 160; g.font = '22px sans-serif';
-  rows.forEach(r => { g.fillStyle = '#6b7385'; g.fillText(String(r[0]), 36, y); g.fillStyle = '#1d2433'; g.font = 'bold 22px sans-serif'; g.fillText(String(r[1]), 330, y); g.font = '22px sans-serif'; y += lh; });
+  const img = src => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
+  g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); g.fillStyle = '#111827'; g.fillRect(0, 0, W, 120);
+  let x0 = 36, xr = W - 36; const lsrc = st.ReceiptLogo || st.AppLogo;
+  const box = async (src, left) => { try { const im = await img(src); const h = 80, w = Math.min(150, im.width * h / im.height);
+    const x = left ? 28 : W - 28 - w - 16; g.fillStyle = '#fff'; g.fillRect(x, 18, w + 16, h + 4); g.drawImage(im, x + 8, 20, w, h); return w + 40; } catch (e) { return 0; } };
+  if (lsrc) x0 += await box(lsrc, true);
+  if (st.PartnerLogo) xr -= await box(st.PartnerLogo, false);
+  g.fillStyle = '#fff'; g.font = 'bold 32px sans-serif'; g.fillText(st.InstituteName, x0, 52, xr - x0);
+  g.font = '19px sans-serif'; if (st.PartnerName) g.fillText('in collaboration with ' + st.PartnerName, x0, 80, xr - x0); g.fillText(title, x0, 106, xr - x0);
+  let y = 170; g.font = '22px sans-serif';
+  rows.forEach(r => { g.fillStyle = '#4b5563'; g.fillText(String(r[0]), 36, y); g.fillStyle = '#111827'; g.font = 'bold 22px sans-serif'; g.fillText(String(r[1]), 330, y); g.font = '22px sans-serif'; y += lh; });
   if (tr) {
-    y += 10; g.fillStyle = '#e3e6ec'; g.fillRect(36, y - 28, W - 72, 2);
-    table.forEach((r, i) => { g.font = (i ? '' : 'bold ') + '20px sans-serif'; g.fillStyle = i ? '#1d2433' : '#6b7385';
+    y += 10; g.fillStyle = '#e5e7eb'; g.fillRect(36, y - 28, W - 72, 2);
+    table.forEach((r, i) => { g.font = (i ? '' : 'bold ') + '20px sans-serif'; g.fillStyle = i ? '#111827' : '#4b5563';
       [36, 400, 560, 700].forEach((x, j) => { if (r[j] != null) g.fillText(String(r[j]).slice(0, j ? 14 : 30), x, y); }); y += lh; });
   }
-  g.fillStyle = '#6b7385'; g.font = '18px sans-serif'; g.fillText('Generated ' + new Date().toLocaleString('en-IN'), 36, H - 30);
+  if (st.SealImage) { try { const im = await img(st.SealImage); const h = 120, w = Math.min(200, im.width * h / im.height);
+    g.save(); g.translate(W - 60 - w / 2, H - 70 - h / 2); g.rotate(-0.1); g.drawImage(im, -w / 2, -h / 2, w, h); g.restore();
+    g.fillStyle = '#4b5563'; g.font = '16px sans-serif'; g.fillText('Authorised seal', W - 60 - w / 2 - 55, H - 30); } catch (e) {} }
+  g.fillStyle = '#4b5563'; g.font = '18px sans-serif'; g.fillText('Generated ' + new Date().toLocaleString('en-IN'), 36, H - 30);
   const a = document.createElement('a'); a.href = c.toDataURL('image/png'); a.download = fname.replace(/[^\w .-]/g, '') + '.png';
   document.body.appendChild(a); a.click(); a.remove();
 }
@@ -1722,10 +1943,10 @@ function billModal(b) {
   if (!b) return;
   S.cache.lastBill = b;
   const msg = `Dear ${b.ParentName || 'Parent'}, bill ${b.BillNo} for ${b.StudentName} on ${nice(b.Date)}: ${b.Items.map(i => i.Item + ' ' + rs(i.Amount)).join(', ')}. Total ${rs(b.Total)}, paid ${rs(b.Paid)}, pending ${rs(b.Pending)}. - ${S.boot.settings.InstituteName}`;
-  showModal(`<div class="rcpt" style="max-width:560px"><div class="flexsp">${rlogo()}<b style="font-size:17px;flex:1">${esc(S.boot.settings.InstituteName)}</b><span class="muted">Bill ${esc(b.BillNo)}</span></div><hr>
+  showModal(`<div class="rcpt" style="max-width:560px">${docHead('Bill ' + b.BillNo)}
    <div class="kv" style="grid-template-columns:1fr 1fr"><div><span>Date</span>${nice(b.Date)}</div><div><span>Student</span>${esc(b.StudentName)} (${esc(b.StudentID)})</div><div><span>Entered by</span>${esc(b.EnteredBy)}</div><div><span>Mode</span>${esc(b.Mode || '—')}${b.Reference ? ' · ' + esc(b.Reference) : ''}</div></div>
    ${tbl(b.Items, [['Item', 'Item'], ['Type', 'Type'], [i => moneyCell(i.Amount), 'Amount'], [i => moneyCell(i.Paid), 'Paid'], [i => i.Pending ? moneyCell(i.Pending) + '<br><span class="small muted">by ' + nice(i.Due) + '</span>' : '—', 'Pending'], [i => i.Provided === 'Yes' ? 'Given' : '<span class="chip warn">Not given</span>', 'Given']])}
-   <p style="text-align:right">Total <b>${rs(b.Total)}</b> · Paid <b>${rs(b.Paid)}</b> · Pending <b>${rs(b.Pending)}</b></p></div>
+   <p style="text-align:right">Total <b>${rs(b.Total)}</b> · Paid <b>${rs(b.Paid)}</b> · Pending <b>${rs(b.Pending)}</b></p>${sealHTML()}</div>
   <p class="noprint">${['parent', 'student'].includes(S.user.role) ? '' : waBoth(b.StudentID, b.Phone1, b.Phone2, msg, 'Bill')}
    <button class="btn sec sm" onclick="dlBill()">⬇ Download</button> <button class="btn sec sm" onclick="window.print()">🖨 Print / PDF</button></p>`);
 }
@@ -2111,7 +2332,7 @@ const VIEWS = { dash: vDash, students: vStudents, classes: vClasses, trainers: v
   users: vUsers, settings: vSettings, myclass: vMyClass, history: vHistory, me: vMe, materials: vMaterials,
   fees: vFees, reminders: vReminders, collections: vCollections, marketing: vMarketing, mycourses: vMyCourses, myfees: vMyFees,
   billing: vBilling, bills: vBills, records: vRecords, products: vProducts,
-  absent: vAbsent, leaders: vLeaders, compete: vCompete, announce: vAnnounce, marks: vMarks, online: vOnline, obatches: vOBatches, oclasses: vOClasses, myonline: vMyOnline };
+  absent: vAbsent, leaders: vLeaders, compete: vCompete, announce: vAnnounce, marks: vMarks, online: vOnline, obatches: vOBatches, oclasses: vOClasses, myonline: vMyOnline, perms: vPerms, auditlog: vAudit, backup: vBackup };
 start();
 </script>
 </body>
